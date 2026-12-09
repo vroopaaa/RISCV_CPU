@@ -20,6 +20,7 @@
 // GPU programs (LAUNCH, opcode 0x5B): the GPU's work is printed nested right
 // under the host's LAUNCH line, then the host trace carries on --
 //     57  0xfc  LAUNCH vec_add 5 blocks x 40 threads args=0x2a0
+// (a Work launch, LAUNCH.R:  LAUNCH.R scale 1000 items in 8 blocks of 128 args=0x...)
 //       +- GPU  sm  blk  warp  sm_cycle  pc  mask  instruction
 //       |   0   0    0     0         0x10  ffffffff  SIMT_BLOCK_IDX a5
 //       |   block 0 on SM 0: 2 warps, 46 issued
@@ -110,7 +111,11 @@ static std::string custom_label(uint32_t word) {
     uint32_t rd = (word >> 7) & 0x1F, funct3 = (word >> 12) & 0x7;
     uint32_t rs1 = (word >> 15) & 0x1F, rs2 = (word >> 20) & 0x1F, funct7 = word >> 25;
     std::string d = REG_NAMES[rd], a = REG_NAMES[rs1], b = REG_NAMES[rs2];
-    if (opcode == 0x5B) return (funct3 == 0) ? "LAUNCH " + a + "," + b : "LAUNCH? (reserved funct3)";
+    if (opcode == 0x5B) {
+        if (funct3 == 0) return "LAUNCH " + a + "," + b;
+        if (funct3 == 1) return "LAUNCH.R " + a + "," + b;
+        return "LAUNCH? (reserved funct3)";
+    }
     if (opcode != 0x2B) return "";
     switch (funct3) {
         case 0: return "SIMT_TMC " + a;
@@ -126,6 +131,8 @@ static std::string custom_label(uint32_t word) {
                 case 1: return "SIMT_BLOCK_DIM " + d;
                 case 2: return "SIMT_GRID_DIM " + d;
                 case 3: return "SIMT_HW_TID " + d;
+                case 4: return "SIMT_ITEM_IDX " + d;
+                case 5: return "SIMT_ITEM_COUNT " + d;
                 default: return "SIMT_IDENT? " + d;
             }
     }
@@ -161,11 +168,32 @@ static void trace_block(void* ctx, int sm, uint32_t block, uint32_t warps, uint6
 
 static std::string launch_text(const GridLauncher& gpu, const std::unordered_map<uint32_t, std::string>& symbols) {
     auto sym = symbols.find(gpu.last_entry());
+    std::string kernel = (sym != symbols.end()) ? sym->second : "<kernel>";
     std::ostringstream l;
-    l << "LAUNCH " << (sym != symbols.end() ? sym->second : "<kernel>") << " "
-      << gpu.last_num_blocks() << " blocks x " << gpu.last_threads_per_block()
-      << " threads args=0x" << std::hex << gpu.last_args() << std::dec;
+    if (gpu.last_was_work()) {
+        l << "LAUNCH.R " << kernel << " " << gpu.last_item_count() << " items";
+        if (gpu.last_item_count() == 0) { l << " (nothing to run)"; return l.str(); }
+        l << " in " << gpu.last_num_blocks() << " blocks of " << gpu.last_block_size();
+    } else {
+        l << "LAUNCH " << kernel << " " << gpu.last_num_blocks() << " blocks x "
+          << gpu.last_threads_per_block() << " threads";
+    }
+    l << " args=0x" << std::hex << gpu.last_args() << std::dec;
     return l.str();
+}
+
+// Trace text for a LAUNCH (funct3 0) or LAUNCH.R (funct3 1) the host just
+// issued. Sets `section` when blocks ran, so the nested GPU part follows. A
+// LAUNCH.R over 0 items ran nothing but was not refused.
+static std::string launch_line(const GridLauncher& gpu, uint8_t funct3,
+                               const std::unordered_map<uint32_t, std::string>& symbols,
+                               const std::string& asm_text, bool& section) {
+    section = false;
+    bool work = (funct3 == 1 && gpu.last_was_work());
+    bool grid = (funct3 == 0 && gpu.last_num_blocks() > 0);
+    if (work && gpu.last_item_count() == 0) return launch_text(gpu, symbols);
+    if (work || grid) { section = true; return launch_text(gpu, symbols); }
+    return asm_text + "   <-- LAUNCH refused (see stderr)";
 }
 
 // The nested GPU part written under the host line that issued the LAUNCH.
@@ -258,10 +286,8 @@ int main(int argc, char* argv[]) {
             for (int i = 0; i < m; i++) {
                 uint32_t slot_pc = cpu.slot_pc(i);
                 std::string text = text_at(dis_map, slot_pc, memory.read_word(slot_pc));
-                if (cpu.issued_opcode(i) == CPU::OPCODE_LAUNCH && cpu.issued_funct3(i) == 0) {
-                    if (gpu.last_num_blocks() > 0) { text = launch_text(gpu, symbols); launched = true; }
-                    else text += "   <-- LAUNCH refused (see stderr)";
-                }
+                if (cpu.issued_opcode(i) == CPU::OPCODE_LAUNCH)
+                    text = launch_line(gpu, cpu.issued_funct3(i), symbols, text, launched);
                 if (i > 0) line << " | ";
                 line << "0x" << std::hex << slot_pc << std::dec << ": " << text
                      << npu_tag(cpu.issued_opcode(i), cpu.issued_funct3(i));
@@ -291,13 +317,9 @@ int main(int argc, char* argv[]) {
 
             uint32_t word = memory.read_word(pc);
             std::string text = text_at(dis_map, pc, word);
-            bool launched = (cpu.last_opcode() == CPU::OPCODE_LAUNCH && cpu.last_funct3() == 0 &&
-                             gpu.last_num_blocks() > 0);
-            if (launched) {
-                text = launch_text(gpu, symbols);
-            } else if (cpu.last_opcode() == CPU::OPCODE_LAUNCH) {
-                text += "   <-- LAUNCH refused (see stderr)";
-            }
+            bool launched = false;
+            if (cpu.last_opcode() == CPU::OPCODE_LAUNCH)
+                text = launch_line(gpu, cpu.last_funct3(), symbols, text, launched);
             out << cycles << "\t0x" << std::hex << pc << std::dec << "\t" << text
                 << npu_tag(cpu.last_opcode(), cpu.last_funct3()) << "\n";
             if (launched) write_gpu_section(out, gpu, gpu_trace);

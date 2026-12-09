@@ -15,33 +15,12 @@
 #define NN_TILE_BYTES   (NN_TILE * NN_TILE)
 #define NN_PAD16(x)     (((x) + NN_TILE - 1u) & ~(NN_TILE - 1u))
 
-// GPU launch shape (overview section 3): blocks of NN_THREADS threads, and at
-// most NN_MAX_OUTPUTS_PER_LAUNCH outputs per launch (the block count is a
-// 16-bit field). Overridable with -D so tests can force launch splitting.
-#define NN_THREADS      128u
-#ifndef NN_MAX_OUTPUTS_PER_LAUNCH
-#define NN_MAX_OUTPUTS_PER_LAUNCH (65535u * NN_THREADS)
-#endif
-
-// Row-wise GPU legos (one thread per row) use one-warp blocks, so a few
-// hundred rows still spread over every SM (docs/design/softmax.md section 3).
-#define NN_ROW_THREADS  32u
-#ifndef NN_MAX_ROWS_PER_LAUNCH
-#define NN_MAX_ROWS_PER_LAUNCH (65535u * NN_ROW_THREADS)
-#endif
+// GPU legos launch Work with simt_run (one item per element or per row): the
+// hardware picks the blocks, so no launch shape is chosen here (overview
+// section 3).
 
 // The helpers below are always_inline because GPU kernels call them at -O0
 // (overview section 4).
-
-// Blocks needed for `total` outputs: ceil(total / NN_THREADS).
-static inline __attribute__((always_inline)) uint32_t nn_blocks(uint32_t total) {
-    return (total + NN_THREADS - 1u) / NN_THREADS;
-}
-
-// Blocks needed for `rows` rows of a row-wise lego: ceil(rows / NN_ROW_THREADS).
-static inline __attribute__((always_inline)) uint32_t nn_row_blocks(uint32_t rows) {
-    return (rows + NN_ROW_THREADS - 1u) / NN_ROW_THREADS;
-}
 
 // Byte offset of element (r, c) in a tiled tensor with ldt tiles per tile-row.
 static inline __attribute__((always_inline)) uint32_t nn_off(uint32_t r, uint32_t c, uint32_t ldt) {
@@ -101,6 +80,25 @@ static inline __attribute__((always_inline)) uint64_t nn_cycles(void) {
     } while (hi != hi2);
     return ((uint64_t)hi << 32) | lo;
 }
+
+// Text output (docs/design/console.md). The emulator prints every byte stored
+// to NN_CONSOLE_ADDR on its stdout; run_test shows it between its
+// "--- Program Output ---" and "--- Final State ---" lines. Host code only:
+// SM lanes can store there too, but 32 lanes' characters would interleave.
+// A print costs host cycles, so keep prints outside timed regions.
+#define NN_CONSOLE_ADDR 0x90000000u
+
+static inline __attribute__((always_inline)) void nn_putc(char c) {
+    *(volatile uint8_t*)NN_CONSOLE_ADDR = (uint8_t)c;
+}
+
+// kernels/print.c. nn_print writes s as is (no newline added). nn_printf
+// understands a subset of printf: %d %i %u %x %X %c %s %%, the flags '-'
+// (left-align) and '0' (zero-pad), a width, and the length modifiers l and
+// ll (ll for 64-bit values, e.g. %llu for a cycle count). No precision, no
+// floats. Anything else is printed as is, so a wrong format shows up.
+void nn_print(const char* s);
+void nn_printf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // GEMM on the NPU (docs/design/gemm.md):
 //   Y = sat8(rshift(X . W + bias, shift))

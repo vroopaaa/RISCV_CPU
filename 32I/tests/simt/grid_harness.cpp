@@ -7,13 +7,14 @@
 //                     <args_hex> <max_issues_per_block> <dump_base_hex>
 //                     <dump_size_hex> <dump_file_path> [ram_bytes_hex] [host_stack_reserve_hex]
 // ram_bytes defaults to 4MB (tests/python/link.ld), host_stack_reserve to CPU::HOST_STACK_RESERVE.
-// Prints: cycles=<n> timed_out=<0|1> faulted=<0|1> sm_cycles=<sm0>,<sm1>,...
+// Prints: cycles=<n> timed_out=<0|1> faulted=<0|1> sm_cycles=<sm0>,<sm1>,... block_sm=<b0>,<b1>,...
+// Work mode (--work, see run_work below) adds work= items= block_size= num_blocks=.
 //
 // Host mode -- boots the scalar CPU at pc 0 with the GPU attached; the host
 // program launches kernels itself through the LAUNCH opcode (0x5B):
 //   grid_harness --host <bin_path> <max_cycles> <dump_base_hex> <dump_size_hex>
 //                       <dump_file_path> [no-gpu] [superscalar] [width=N]
-// Prints: halted=<0|1> cpu_cycles=<n> sm_cycles=<sm0>,<sm1>,...  (sm_cycles: last launch)
+// Prints: halted=<0|1> cpu_cycles=<n> sm_cycles=<sm0>,<sm1>,... block_sm=<b0>,<b1>,...  (last launch)
 #include <iostream>
 #include <string>
 #include <cstdlib>
@@ -25,6 +26,8 @@
 static void print_sm_cycles(const GridLauncher& gpu) {
     std::cout << " sm_cycles=";
     for (uint32_t sm = 0; sm < NUM_SMS; sm++) std::cout << (sm ? "," : "") << gpu.sm_cycles((int)sm);
+    std::cout << " block_sm=";   // SM each block of the last launch went to
+    for (uint32_t k = 0; k < gpu.blocks_dispatched(); k++) std::cout << (k ? "," : "") << gpu.block_sm(k);
     std::cout << "\n";
 }
 
@@ -83,8 +86,45 @@ static int run_host(int argc, char* argv[]) {
     return 0;
 }
 
+// Work mode: --work <bin> <entry_hex> <num_items> <args_hex> <max_issues_per_block>
+// <dump_base_hex> <dump_size_hex> <dump_path> -- one GridLauncher::launch_workforce
+// (LAUNCH.R) with no host CPU, on 64MB RAM with the default host stack reserve.
+static int run_work(int argc, char* argv[]) {
+    if (argc < 10) {
+        std::cerr << "Usage: " << argv[0] << " --work <bin_path> <entry_hex> <num_items> <args_hex>"
+                  << " <max_issues_per_block> <dump_base_hex> <dump_size_hex> <dump_file_path>\n";
+        return 1;
+    }
+    std::string bin_path  = argv[2];
+    uint32_t entry        = std::strtoul(argv[3], nullptr, 16);
+    uint32_t num_items    = std::strtoul(argv[4], nullptr, 10);
+    uint32_t args         = std::strtoul(argv[5], nullptr, 16);
+    uint64_t max_issues   = std::strtoull(argv[6], nullptr, 10);
+    uint32_t dump_base    = std::strtoul(argv[7], nullptr, 16);
+    uint32_t dump_size    = std::strtoul(argv[8], nullptr, 16);
+    std::string dump_path = argv[9];
+
+    Memory memory(64 * 1024 * 1024); // tests/python/link.ld's RAM
+    if (!load_binary(memory, bin_path, 0x0)) {
+        std::cerr << "Failed to load " << bin_path << "\n";
+        return 1;
+    }
+    GridLauncher gpu(&memory, CPU::HOST_STACK_RESERVE);
+    gpu.set_max_issues_per_block(max_issues);
+    uint64_t cycles = gpu.launch_workforce(entry, num_items, args);
+
+    std::cout << "cycles=" << cycles << " timed_out=" << (gpu.timed_out() ? 1 : 0)
+              << " faulted=" << (gpu.faulted() ? 1 : 0) << " work=" << (gpu.last_was_work() ? 1 : 0)
+              << " items=" << gpu.last_item_count() << " block_size=" << gpu.last_block_size()
+              << " num_blocks=" << gpu.last_num_blocks();
+    print_sm_cycles(gpu);
+    memory.dump_range(dump_base, dump_base + dump_size, dump_path);
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     if (argc > 1 && std::string(argv[1]) == "--host") return run_host(argc, argv);
+    if (argc > 1 && std::string(argv[1]) == "--work") return run_work(argc, argv);
     if (argc < 10) {
         std::cerr << "Usage: " << argv[0] << " <bin_path> <entry_hex> <threads_per_block> <num_blocks>"
                   << " <args_hex> <max_issues_per_block> <dump_base_hex> <dump_size_hex> <dump_file_path>"

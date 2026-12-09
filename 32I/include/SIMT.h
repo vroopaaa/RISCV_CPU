@@ -23,9 +23,17 @@
 // Sits alongside -- not inside -- the scalar/superscalar CPU class.
 // =============================================================================
 
+// Warps per SM, settable at build time with -DSIMT_WARPS_RESIDENT=<n> (own
+// name, so the -D can't rewrite SIMTCore::WARPS_RESIDENT's declaration).
+#ifndef SIMT_WARPS_RESIDENT
+#define SIMT_WARPS_RESIDENT 4
+#endif
+
 class SIMTCore {
 public:
-    // ---- Hardcoded configuration (not build-configurable yet) ----
+    // ---- Configuration ----
+    // WARPS_RESIDENT is settable at build time with -DSIMT_WARPS_RESIDENT=<n>
+    // (default 4, see the #define above the class); the rest is fixed.
     // THREADS_PER_WARP bumped 4 -> 32 (matches real NVIDIA warp size) for the
     // 1-SM/32-thread ReLU experiment -- see docs/CUDA/progress.md. The
     // engine itself never hardcoded 4 anywhere (tmask is uint32_t, and
@@ -34,7 +42,7 @@ public:
     // affected -- only test files that had their own hardcoded loop bounds
     // needed updating (see tests/simt/).
     static constexpr int THREADS_PER_WARP = 32;  // T
-    static constexpr int WARPS_RESIDENT   = 4;   // W
+    static constexpr int WARPS_RESIDENT   = SIMT_WARPS_RESIDENT;   // W
     static constexpr int NUM_ARCH_REGS    = 32;
     static constexpr int IPDOM_DEPTH      = 8;    // documented bound on nested SPLITs;
                                                     // not enforced (ipdom_stack is a vector) --
@@ -49,6 +57,9 @@ public:
     static constexpr uint32_t STACK_BYTES_PER_THREAD = 0x400;
     // A block must fit one SM's warp slots.
     static constexpr uint32_t MAX_THREADS_PER_BLOCK  = THREADS_PER_WARP * WARPS_RESIDENT;
+    static_assert(WARPS_RESIDENT >= 1, "SIMT_WARPS_RESIDENT must be at least 1");
+    // TID packs a thread's index in its block into 8 bits ([23:16], pack_tid).
+    static_assert(MAX_THREADS_PER_BLOCK <= 256, "SIMT_WARPS_RESIDENT must be at most 8 (TID's 8-bit index)");
 
     // Total architectural registers across all resident threads: T * W * 32
     // (512 at T=4, W=4).
@@ -77,6 +88,8 @@ public:
         IDENT_BLOCK_DIM = 1, // threads per block
         IDENT_GRID_DIM  = 2, // number of blocks in the grid
         IDENT_HW_TID    = 3, // unique physical thread id: (sm*W + warp_slot)*T + lane
+        IDENT_ITEM_IDX  = 4, // this lane's Work item: item_base + flat thread index
+        IDENT_ITEM_COUNT = 5, // N, the launch's number of items
     };
 
     // TID packing: [23:16] flat thread index (warp*T+thread) | [15:8] warp_id | [7:0] thread_id.
@@ -120,6 +133,8 @@ public:
         uint32_t grid_dim;   // number of blocks in the grid
         reg_t    args;       // goes into a0 of every lane
         reg_t    stack_top;  // top of the device-stack area; each lane's slice is carved below it
+        uint32_t item_base;  // Work item of the block's thread 0 (ITEM_IDX = item_base + thread)
+        uint32_t item_count; // N, the launch's number of items (ITEM_COUNT)
     };
 
     // ---- Register file (Phase 1) ----
@@ -199,6 +214,8 @@ private:
     // identity ops sane for the old single-warp harness path (no launch).
     uint32_t block_dim = THREADS_PER_WARP;
     uint32_t grid_dim  = 1;
+    uint32_t item_base  = 0;
+    uint32_t item_count = THREADS_PER_WARP;
     reg_t regfile[THREADS_PER_WARP][WARPS_RESIDENT][NUM_ARCH_REGS - 1];
     Warp  warps[WARPS_RESIDENT];
     bool  fault_raised = false;

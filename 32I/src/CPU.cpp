@@ -154,8 +154,8 @@ void CPU::decode() {
             reg_write_enable = false;
             break;
 
-        // Custom-2: LAUNCH (.insn r 0x5B, 0, 0, x0, rs1, rs2) -- runs a kernel
-        // grid on the attached GPU in read(); writes no register, and the
+        // Custom-2: LAUNCH / LAUNCH.R (.insn r 0x5B, funct3 0/1, 0, x0, rs1, rs2) --
+        // runs a kernel on the attached GPU in read(); writes no register, and the
         // scalar mem path stays off (the GPU does its own memory accesses).
         case OPCODE_LAUNCH:
             mem_read_enable  = false;
@@ -488,9 +488,10 @@ void CPU::read() {
     }
 
     // ---------------------------------------------------------
-    // Custom-2 (opcode 0x5B) funct3 0: LAUNCH. The CPU stalls here until the
-    // whole grid has run, then carries on at pc+4; the device cycles are
-    // added to this CPU's cycle count. Other funct3 values are reserved.
+    // Custom-2 (opcode 0x5B) funct3 0: LAUNCH, funct3 1: LAUNCH.R. The CPU
+    // stalls here until the whole launch has run, then carries on at pc+4; the
+    // device cycles are added to this CPU's cycle count. Other funct3 values
+    // are reserved.
     // ---------------------------------------------------------
     if (decodedInstruction.opcode == OPCODE_LAUNCH)
         run_launch(decodedInstruction.funct3, aluResult, registers[decodedInstruction.rs2], pc);
@@ -581,12 +582,14 @@ void CPU::run_npu_op(uint8_t funct3, reg_t base, reg_t rs2_val) {
 }
 
 // LAUNCH, shared by the scalar read() and the superscalar read_m(). The CPU
-// stalls here until the whole grid has run (it simply doesn't return before
+// stalls here until the whole launch has run (it simply doesn't return before
 // that), then carries on at pc+4 with the device cycles added to its own.
-// entry = rs1, dims = rs2 = (num_blocks << 16) | threads_per_block, and the
-// kernel argument is a0. Other funct3 values are reserved.
-void CPU::run_launch(uint8_t funct3, reg_t entry, reg_t dims, reg_t launch_pc) {
-    if (funct3 != 0) {
+// entry = rs1, the kernel argument is a0, and rs2 depends on funct3:
+//   funct3 0  LAUNCH    rs2 = (num_blocks << 16) | threads_per_block
+//   funct3 1  LAUNCH.R  rs2 = N, the number of Work items (the GPU picks the blocks)
+// Other funct3 values are reserved.
+void CPU::run_launch(uint8_t funct3, reg_t entry, reg_t rs2_val, reg_t launch_pc) {
+    if (funct3 > 1) {
         std::cerr << "[CPU Error] reserved LAUNCH funct3 " << (int)funct3
                   << " at pc 0x" << std::hex << launch_pc << std::dec << " -- ignored\n";
         return;
@@ -596,9 +599,13 @@ void CPU::run_launch(uint8_t funct3, reg_t entry, reg_t dims, reg_t launch_pc) {
                   << " with no GPU attached -- ignored\n";
         return;
     }
-    uint32_t num_blocks        = dims >> 16;
-    uint32_t threads_per_block = dims & 0xFFFF;
-    cycle_count += gpu->launch_grid(entry, threads_per_block, num_blocks, registers[10]);
+    if (funct3 == 1) {
+        cycle_count += gpu->launch_workforce(entry, (uint32_t)rs2_val, registers[10]);
+    } else {
+        uint32_t num_blocks        = rs2_val >> 16;
+        uint32_t threads_per_block = rs2_val & 0xFFFF;
+        cycle_count += gpu->launch_grid(entry, threads_per_block, num_blocks, registers[10]);
+    }
     // The GPU raised a flag (an instruction it can't run, or a runaway
     // kernel): the results are wrong from here on, so the host stops.
     if (gpu->faulted() || gpu->timed_out()) {

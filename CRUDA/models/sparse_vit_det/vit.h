@@ -6,7 +6,7 @@
 
 // The activation matrix is VIT_NUM_BATCHES batches of VIT_BATCH rows,
 // stacked: VIT_ROWS x VIT_DIM. Change VIT_NUM_BATCHES to pick another input.
-#define VIT_NUM_BATCHES 1u
+#define VIT_NUM_BATCHES 8u
 #define VIT_BATCH       32u     // rows per batch
 #define VIT_ROWS        (VIT_NUM_BATCHES * VIT_BATCH)
 #define VIT_DIM         384u    // embedding width

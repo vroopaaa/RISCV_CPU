@@ -113,7 +113,7 @@ def launch(binf, entry, tpb, nb, args, dump_base, dump_words, max_issues=DEFAULT
                 f"{dump_base:x}", f"{dump_words * 4:x}", dump_path, f"{ram:x}", f"{reserve:x}"])
     out = proc.stdout
     stderr = proc.stderr
-    m = re.search(r"cycles=(\d+) timed_out=(\d) faulted=(\d) sm_cycles=([\d,]+)", out)
+    m = re.search(r"cycles=(\d+) timed_out=(\d) faulted=(\d) sm_cycles=([\d,]+) block_sm=([\d,]*)", out)
     if not m:
         raise RuntimeError(f"harness output not understood:\n{out}")
     return {
@@ -121,9 +121,43 @@ def launch(binf, entry, tpb, nb, args, dump_base, dump_words, max_issues=DEFAULT
         "timed_out": m.group(2) == "1",
         "faulted": m.group(3) == "1",
         "sm_cycles": [int(x) for x in m.group(4).split(",")],
+        "block_sm": [int(x) for x in m.group(5).split(",") if x],
         "dump": parse_dump_file(dump_path)[:dump_words],
         "stderr": stderr,
     }
+
+
+def launch_work(binf, entry, n, args, dump_base, dump_words, max_issues=DEFAULT_MAX_ISSUES, tag="work"):
+    """One GridLauncher::launch_workforce (LAUNCH.R) through grid_harness --work."""
+    dump_path = os.path.join(BUILD_DIR, f"{tag}.dump.txt")
+    proc = run([HARNESS, "--work", binf, f"{entry:x}", str(n), f"{args:x}", str(max_issues),
+                f"{dump_base:x}", f"{dump_words * 4:x}", dump_path])
+    m = re.search(r"cycles=(\d+) timed_out=(\d) faulted=(\d) work=(\d) items=(\d+) block_size=(\d+) "
+                  r"num_blocks=(\d+) sm_cycles=([\d,]+) block_sm=([\d,]*)", proc.stdout)
+    if not m:
+        raise RuntimeError(f"harness output not understood:\n{proc.stdout}{proc.stderr}")
+    return {
+        "cycles": int(m.group(1)), "timed_out": m.group(2) == "1", "faulted": m.group(3) == "1",
+        "work": m.group(4) == "1", "items": int(m.group(5)),
+        "block_size": int(m.group(6)), "num_blocks": int(m.group(7)),
+        "sm_cycles": [int(x) for x in m.group(8).split(",")],
+        "block_sm": [int(x) for x in m.group(9).split(",") if x],
+        "dump": parse_dump_file(dump_path)[:dump_words],
+        "stderr": proc.stderr,
+    }
+
+
+def expected_items(n, out_words):
+    """items.s's output for a Work launch over n items, padded with zeros to
+    out_words: field f of item i at f*n + i (item, n, block, block size, thread)."""
+    b, blocks = workforce(n)
+    out = [0] * out_words
+    for k, (first, count) in enumerate(blocks):
+        for t in range(count):
+            i = first + t
+            for f, v in enumerate([i, n, k, count, t]):
+                out[f * n + i] = v
+    return out
 
 
 # Issue width the host CPU runs with: 0 = the scalar pipeline, n = the
@@ -179,8 +213,37 @@ def read_word(binf_dump, addr, base):
 # Independent model of the hardware mapping (never read back from the emulator).
 # ---------------------------------------------------------------------
 
+def dispatch(block_costs):
+    """Next-free-SM dispatch: each block, in order, goes to the SM with the
+    fewest cycles so far (tie -> lowest SM). Blocks run to completion, so
+    that SM is the one that becomes free first. Returns (SM of each block,
+    per-SM cycles)."""
+    sm_cycles = [0] * NUM_SMS
+    where = []
+    for cost in block_costs:
+        sm = 0
+        for s in range(1, NUM_SMS):
+            if sm_cycles[s] < sm_cycles[sm]:
+                sm = s
+        where.append(sm)
+        sm_cycles[sm] += cost
+    return where, sm_cycles
+
+
 def block_sm(b):
-    return b % NUM_SMS  # round-robin
+    """SM of block b when every block costs the same (this is round-robin)."""
+    return dispatch([1] * (b + 1))[0][b]
+
+
+def workforce(n, nsm=NUM_SMS, tpsm=WARPS_RESIDENT * THREADS_PER_WARP):
+    """How a Work launch splits n items (docs/CUDA/work_launch_plan.md 5):
+    returns (B, [(first, count) per block])."""
+    if n == 0:
+        return 0, []
+    per_sm = -(-n // nsm)
+    rounded = -(-per_sm // THREADS_PER_WARP) * THREADS_PER_WARP
+    b = min(rounded, tpsm)
+    return b, [(f, min(b, n - f)) for f in range(0, n, b)]
 
 
 def hw_tid(b, t):
@@ -246,6 +309,49 @@ def test_identity(tpb, nb):
     return ok & check_stderr(r)
 
 
+def test_items_grid(tpb, nb):
+    """IDENT ITEM_IDX / ITEM_COUNT under the old LAUNCH: item = global id,
+    count = gridDim * blockDim, so a Work kernel also runs on a plain grid."""
+    binf, sym = build("items")
+    total = tpb * nb
+    r = launch(binf, sym["kernel"], tpb, nb, RESULT_BASE, RESULT_BASE, 5 * total, tag=f"items_grid_{tpb}x{nb}")
+    expected = [0] * (5 * total)
+    for b in range(nb):
+        for t in range(tpb):
+            gid = b * tpb + t
+            for f, v in enumerate([gid, total, b, tpb, t]):
+                expected[f * total + gid] = v
+    ok = compare("out", expected, r["dump"])
+    kernel_len = (sym["kernel_end"] - sym["kernel"]) // 4
+    want_sm = [0] * NUM_SMS
+    for b in range(nb):
+        want_sm[block_sm(b)] += warps_per_block(tpb) * kernel_len
+    ok &= compare("sm_cycles", want_sm, r["sm_cycles"])
+    ok &= compare("faulted", [0], [int(r["faulted"])])
+    return ok & check_stderr(r)
+
+
+def test_items_work(n):
+    """LAUNCH.R over n items: every item 0..n-1 runs exactly once with the
+    right ITEM_IDX / ITEM_COUNT, blocks are as the Workforce rule says (the last
+    one short), no lane past n runs (the 16 words after the output stay 0),
+    and blocks go to the next free SM."""
+    binf, sym = build("items")
+    words = 5 * n + 16
+    r = launch_work(binf, sym["kernel"], n, RESULT_BASE, RESULT_BASE, words, tag=f"items_work_{n}")
+    b, blocks = workforce(n)
+    kernel_len = (sym["kernel_end"] - sym["kernel"]) // 4
+    where, want_sm = dispatch([warps_per_block(count) * kernel_len for _, count in blocks])
+    ok = compare("out", expected_items(n, words), r["dump"])
+    ok &= compare("work, items", [1, n], [int(r["work"]), r["items"]])
+    ok &= compare("block_size, num_blocks", [b, len(blocks)], [r["block_size"], r["num_blocks"]])
+    ok &= compare("block_sm", where, r["block_sm"])
+    ok &= compare("sm_cycles", want_sm, r["sm_cycles"])
+    ok &= compare("cycles", [max(want_sm)], [r["cycles"]])
+    ok &= compare("faulted, timed_out", [0, 0], [int(r["faulted"]), int(r["timed_out"])])
+    return ok & check_stderr(r)
+
+
 def test_stack(tpb, nb, ram=RAM_BYTES, reserve=HOST_STACK_RESERVE):
     """ram/reserve: the host stack reserve is whatever the CPU side passes in,
     and the device stacks start right below it, wherever RAM ends."""
@@ -279,6 +385,26 @@ def test_vec_add(tpb, nb, n, seed=1):
     r = launch(binf, sym["kernel"], tpb, nb, sym["vec_args"], sym["vec_c"], total, tag=f"vec_add_{tpb}x{nb}")
     expected = [((a[i] + b[i]) & 0xFFFFFFFF) if i < n else POISON for i in range(total)]
     return compare("c", expected, r["dump"]) & compare("timed_out", [0], [int(r["timed_out"])]) & check_stderr(r)
+
+
+def test_uneven(tpb, nb, iters):
+    """Blocks of different, exactly known cost: each goes to the SM that is
+    free first, not to b % NUM_SMS."""
+    data = os.path.join(BUILD_DIR, f"uneven_data_{tpb}x{nb}.s")
+    os.makedirs(BUILD_DIR, exist_ok=True)
+    with open(data, "w") as f:
+        f.write("    .data\n    .globl iters\n    .align 2\n")
+        f.write("iters: .word " + ", ".join(str(x) for x in iters) + "\n")
+    binf, sym = build("uneven", [data])
+    r = launch(binf, sym["kernel"], tpb, nb, sym["iters"], sym["iters"], nb, tag=f"uneven_{tpb}x{nb}")
+    head = (sym["loop"] - sym["kernel"]) // 4
+    tail = (sym["kernel_end"] - sym["loop_end"]) // 4
+    costs = [warps_per_block(tpb) * (head + 2 * it + tail) for it in iters]
+    where, want_sm = dispatch(costs)
+    ok = compare("block_sm", where, r["block_sm"])
+    ok &= compare("sm_cycles", want_sm, r["sm_cycles"])
+    ok &= compare("cycles", [max(want_sm)], [r["cycles"]])
+    return ok & check_stderr(r)
 
 
 def test_divergent(tpb, nb):
@@ -380,8 +506,68 @@ def test_host_two_launches(tpb, nb, n, seed=2):
     return ok
 
 
+def test_host_work(n):
+    """Host CPU runs items.s as Work over n items with LAUNCH.R, then writes a
+    marker. CPU cycles = its own instructions + the launch's device cycles."""
+    binf, sym = build(f"host_work_{n}", sources=["host_work", "items"], defsyms={"N": n})
+    words = (MARKER_ADDR - RESULT_BASE) // 4 + 1
+    r = run_host(binf, RESULT_BASE, words, tag=f"host_work_{n}")
+    host_instrs = (sym["_end"] - sym["_start"]) // 4 + 1
+    kernel_len = (sym["kernel_end"] - sym["kernel"]) // 4
+    _, blocks = workforce(n)
+    _, want_sm = dispatch([warps_per_block(count) * kernel_len for _, count in blocks])
+    ok = compare("halted", [1], [int(r["halted"])])
+    ok &= compare("out", expected_items(n, 5 * n + 16), r["dump"][:5 * n + 16])
+    ok &= compare("marker", [MARKER], [read_word(r["dump"], MARKER_ADDR, RESULT_BASE)])
+    ok &= compare("sm_cycles", want_sm, r["sm_cycles"])
+    ok &= check_cpu_cycles(host_instrs, max(want_sm), r)
+    return ok & check_stderr(r)
+
+
+def test_host_work_two(n1, n2):
+    """Three LAUNCH.Rs in a row (n1 items, 0 items, n2 items): both outputs are
+    right, the empty one adds no cycles, and the GPU reports the last launch."""
+    out1, out2 = RESULT_BASE, RESULT_BASE + 0x40000
+    binf, sym = build("host_work_two", sources=["host_work_two", "items"],
+                      defsyms={"N1": n1, "N2": n2, "OUT1": out1, "OUT2": out2})
+    words = (MARKER_ADDR - RESULT_BASE) // 4 + 1
+    r = run_host(binf, RESULT_BASE, words, tag="host_work_two")
+    host_instrs = (sym["_end"] - sym["_start"]) // 4 + 1
+    kernel_len = (sym["kernel_end"] - sym["kernel"]) // 4
+    device = 0
+    for n in (n1, n2):
+        _, blocks = workforce(n)
+        _, sm = dispatch([warps_per_block(count) * kernel_len for _, count in blocks])
+        device += max(sm)
+    o2 = (out2 - RESULT_BASE) // 4
+    ok = compare("halted", [1], [int(r["halted"])])
+    ok &= compare("out1", expected_items(n1, 5 * n1 + 16), r["dump"][:5 * n1 + 16])
+    ok &= compare("out2", expected_items(n2, 5 * n2 + 16), r["dump"][o2:o2 + 5 * n2 + 16])
+    ok &= compare("marker", [MARKER], [read_word(r["dump"], MARKER_ADDR, RESULT_BASE)])
+    ok &= compare("sm_cycles (last launch)", sm, r["sm_cycles"])
+    ok &= check_cpu_cycles(host_instrs, device, r)
+    return ok & check_stderr(r)
+
+
+def test_host_work_fault(n, kernel):
+    """A LAUNCH.R that fails on the GPU halts the CPU right after it."""
+    defsyms = {"N": n}
+    if kernel == "bad_instr":
+        defsyms["BAD_WORD"] = BAD_INSTRUCTIONS["launch"][0]
+    binf, sym = build(f"host_work_fault_{kernel}", sources=["host_work_fault", kernel], defsyms=defsyms)
+    words = (MARKER_ADDR - RESULT_BASE) // 4 + 1
+    r = run_host(binf, RESULT_BASE, words, tag=f"host_work_fault_{kernel}")
+    host_instrs = (sym["launch_at"] - sym["_start"]) // 4 + 1
+    gpu_msg = "unsupported instruction" if kernel == "bad_instr" else "exceeded"
+    ok = compare("halted", [1], [int(r["halted"])])
+    ok &= compare("marker", [0], [read_word(r["dump"], MARKER_ADDR, RESULT_BASE)])
+    ok &= check_cpu_cycles(host_instrs, max(r["sm_cycles"]), r)
+    ok &= check_stderr(r, [gpu_msg, "abandoning", f"[CPU Error] LAUNCH at pc {sym['launch_at']:#x} failed on the GPU -- halting"])
+    return ok
+
+
 def test_host_bad_launch(tpb, nb):
-    """129 threads/block, 0 blocks and reserved funct3 1: all skipped, host continues."""
+    """129 threads/block, 0 blocks and reserved funct3 2: all skipped, host continues."""
     binf, sym = build("host_bad_launch", sources=["host_bad_launch", "identity"])
     words = (MARKER_ADDR - RESULT_BASE) // 4 + 1
     r = run_host(binf, RESULT_BASE, words, tag="host_bad_launch")
@@ -390,7 +576,7 @@ def test_host_bad_launch(tpb, nb):
     ok &= compare("marker", [MARKER], [read_word(r["dump"], MARKER_ADDR, RESULT_BASE)])
     ok &= compare("sm_cycles", [0] * NUM_SMS, r["sm_cycles"])
     ok &= check_cpu_cycles((sym["_end"] - sym["_start"]) // 4 + 1, 0, r)
-    ok &= check_stderr(r, ["threads_per_block 129", "nBlocks 0", "reserved LAUNCH funct3 1"])
+    ok &= check_stderr(r, ["threads_per_block 129", "nBlocks 0", "reserved LAUNCH funct3 2"])
     return ok
 
 
@@ -402,7 +588,7 @@ BAD_INSTRUCTIONS = {
     "rdcycle":     (0xC0002573, "SYSTEM"),       # the cycle counter is the host CPU's only
     "wspawn":      (0x0000102B, "SIMT_WSPAWN"),  # needs the phase 4 scheduler
     "bar":         (0x0000302B, "SIMT_BAR"),     # needs the phase 4 scheduler
-    "ident_sel4":  (0x0800702B, "SIMT_IDENT"),   # IDENT selector 4 doesn't exist
+    "ident_sel6":  (0x0C00702B, "SIMT_IDENT"),   # IDENT selector 6 doesn't exist
     "load_f3":     (0x00003003, "LOAD"),         # funct3 3 (LD) isn't RV32
     "store_f3":    (0x00003023, "STORE"),        # funct3 3 (SD) isn't RV32
     "branch_f3":   (0x00002063, "BRANCH"),       # funct3 2 isn't a branch
@@ -559,6 +745,31 @@ def test_c_emul(opt):
     return ok and not lines
 
 
+C_WORK_N1, C_WORK_N2, C_WORK_PAD, C_WORK_POISON = 1000, 77, 16, 0xDEADBEEF
+
+
+def test_c_work(opt):
+    """c_work.c: two simt_run launches from C (host harness, so also
+    superscalar), outputs checked here, and the same binary through run_test
+    (emul's harness), whose a0 is main's own count of correct words."""
+    r, w = run_c("c_work.c", opt, ["work_out1", "work_out2"])
+    ok = c_common(r)
+    for name, n in (("work_out1", C_WORK_N1), ("work_out2", C_WORK_N2)):
+        want = [((i * 7 + 1) * 3 + n) & 0xFFFFFFFF if i < n else C_WORK_POISON for i in range(n + C_WORK_PAD)]
+        ok &= compare(name, want, w[name])
+    ok &= check_stderr(r)
+    if SS_WIDTH:
+        return ok
+    binf, _ = build(f"c_work_emul{opt}", c_file="c_work.c", opt=opt)
+    proc = run([RUN_TEST, binf, "5000000"])
+    m = re.findall(r"x10: 0x([0-9a-fA-F]+)", proc.stdout)
+    ok &= compare("a0 (correct words)", [C_WORK_N1 + C_WORK_N2 + 2 * C_WORK_PAD], [int(m[-1], 16) if m else -1])
+    lines = [l for l in proc.stderr.splitlines() if l.strip()]
+    for l in lines[:5]:
+        print(f"    stderr: unexpected {l!r}")
+    return ok and not lines
+
+
 def test_c_opt_guard(opt):
     """An optimised build of a SIMT program must stop with a clear error."""
     try:
@@ -596,13 +807,13 @@ def test_c_emul_superscalar(opt):
     return ok
 
 
-def run_trace(tag, extra_args=()):
-    """assemblyinstruction -trace on a copy of c_vec_add.c (the script writes
+def run_trace(tag, extra_args=(), c_file="c_vec_add.c"):
+    """assemblyinstruction -trace on a copy of c_file (the script writes
     .s/.o next to its source, so keep that out of grid_tests/)."""
     work = os.path.join(BUILD_DIR, f"trace_{tag}")
     os.makedirs(work, exist_ok=True)
-    src = os.path.join(work, "c_vec_add.c")
-    with open(os.path.join(KERNEL_DIR, "c_vec_add.c")) as f, open(src, "w") as g:
+    src = os.path.join(work, c_file)
+    with open(os.path.join(KERNEL_DIR, c_file)) as f, open(src, "w") as g:
         g.write(f.read())
     trace = os.path.join(work, "trace.txt")
     proc = run([ASSEMBLYINSTRUCTION, src, "-trace", trace, *extra_args])
@@ -628,7 +839,7 @@ def test_c_trace(opt):
     gpu = [GPU_LINE.match(l) for l in lines]
     gpu_rows = [m.groups() for m in gpu if m]
     blocks_seen = [BLOCK_LINE.search(l).groups() for l in lines if BLOCK_LINE.search(l)]
-    ok &= compare("block -> SM", [(str(b), str(b % NUM_SMS), "2") for b in range(blocks)],
+    ok &= compare("block -> SM", [(str(b), str(block_sm(b)), "2") for b in range(blocks)],
                   [(b, sm, w) for b, sm, w, _ in blocks_seen])
     # Every block's summary matches its own instruction lines.
     per_block = {}
@@ -685,6 +896,63 @@ def test_c_trace_superscalar(opt):
     return ok
 
 
+WORK_LAUNCH_LINE = re.compile(r"LAUNCH\.R scale (\d+) items(?: in (\d+) blocks of (\d+))?(.*)$")
+
+
+def check_work_trace(lines, full):
+    """c_work.c's trace: one LAUNCH.R line per simt_run (1000, 0, 77 items)
+    with the Workforce's split; each launch's block lines in order, on the SM
+    the dispatch model picks from the blocks' own issued counts; issued per
+    block matches its instruction lines."""
+    launches = [(i, WORK_LAUNCH_LINE.search(l)) for i, l in enumerate(lines) if WORK_LAUNCH_LINE.search(l)]
+    want = []
+    for n in (C_WORK_N1, 0, C_WORK_N2):
+        b, blocks = workforce(n)
+        want.append((str(n), str(len(blocks)), str(b)) if n else ("0", None, None))
+    ok = compare("LAUNCH.R lines", want, [m.groups()[:3] for _, m in launches])
+    if len(launches) != 3:
+        return False
+    ok &= compare("empty Work line", [" (nothing to run)"], [launches[1][1].group(4)])
+    ok &= compare("no 'refused' on LAUNCH.R", [False], [any("refused" in lines[i] for i, _ in launches)])
+    ends = [i for i, l in enumerate(lines) if "launch done" in l or "launch FAULTED" in l or "launch TIMED OUT" in l]
+    ok &= compare("launch done lines", [2], [len(ends)])
+    if len(ends) != 2:
+        return False
+    for (start, m), end, n in ((launches[0], ends[0], C_WORK_N1), (launches[2], ends[1], C_WORK_N2)):
+        section = lines[start + 1:end]
+        _, blocks = workforce(n)
+        seen = [BLOCK_LINE.search(l).groups() for l in section if BLOCK_LINE.search(l)]
+        issued = [int(x) for _, _, _, x in seen]
+        where, sm_cycles = dispatch(issued)
+        ok &= compare(f"N={n} blocks", [(str(k), str(where[k]) if k < len(where) else "?", str(warps_per_block(c)))
+                                        for k, (_, c) in enumerate(blocks)],
+                      [(b, sm, w) for b, sm, w, _ in seen])
+        ok &= compare(f"N={n} device cycles", [f"device cycles {max(sm_cycles)}"],
+                      [re.search(r"device cycles \d+", lines[end]).group(0)])
+        if full:
+            rows = [GPU_LINE.match(l).groups() for l in section if GPU_LINE.match(l)]
+            per_block = {}
+            for sm, blk, *_ in rows:
+                per_block[blk] = per_block.get(blk, 0) + 1
+            ok &= compare(f"N={n} issued per block", issued, [per_block.get(b, 0) for b, _, _, _ in seen])
+            ok &= compare(f"N={n} item labels", [True, True],
+                          [any(t.startswith("SIMT_ITEM_IDX") for *_, t in rows),
+                           any(t.startswith("SIMT_ITEM_COUNT") for *_, t in rows)])
+    return ok
+
+
+def test_c_work_trace(opt):
+    """assemblyinstruction -trace of c_work.c: the LAUNCH.R lines and the
+    nested GPU part, scalar and superscalar (where LAUNCH.R issues alone)."""
+    proc, lines = run_trace("work", c_file="c_work.c")
+    ok = check_work_trace(lines, full=True)
+    proc, lines = run_trace("work_ss", ["-mode", "superscalar", "-gpu", "summary"], c_file="c_work.c")
+    ok &= check_work_trace(lines, full=False)
+    alone = [l.split("\t")[2] for l in lines if WORK_LAUNCH_LINE.search(l)]
+    ok &= compare("LAUNCH.R issued alone", ["1", "1", "1"], alone)
+    return ok
+
+
 def test_c_trace_cwd(opt):
     """With no path (or a relative one), the trace is saved in the directory the
     script is run from -- not next to the source file."""
@@ -736,12 +1004,17 @@ CASES = [
     ("identity",  40,  4,  {}),
     ("identity",  40,  5,  {}),
     ("identity",  128, 9,  {}),
+    ("items_grid", 1,   3,  {}),
+    ("items_grid", 40,  5,  {}),
+    ("items_grid", 128, 9,  {}),
     ("stack",     40,  5,  {}),
     ("stack",     128, 4,  {}),
     ("stack",     40,  5,  {"ram": 2 * 1024 * 1024, "reserve": 0x8000}),   # other RAM size + reserve
     ("stack",     40,  5,  {"ram": 0x180000, "reserve": 0x180000 - DEVICE_STACKS}),  # exactly fits
     ("vec_add",   40,  5,  {"n": 190}),   # last block partly out of range
     ("vec_add",   128, 9,  {"n": 1000}),
+    ("uneven",    32,  8,  {"iters": [50, 1, 1, 1, 1, 1, 1, 1]}),   # block 4 -> SM 1, not SM 0
+    ("uneven",    64,  6,  {"iters": [1, 9, 3, 1, 1, 1]}),
     ("divergent", 32,  1,  {}),
     ("divergent", 40,  5,  {}),
     ("runaway",   32,  8,  {}),
@@ -770,12 +1043,12 @@ CASES = [
 C_CASES = [(name, opt) for name in ["c_vec_add", "c_identity", "c_two_launches", "c_relu",
                                     "c_bad_launch", "c_emul", "c_opt_guard", "c_run_test_superscalar",
                                     "c_emul_superscalar", "c_trace", "c_trace_summary",
-                                    "c_trace_superscalar", "c_trace_cwd"] for opt in C_OPTS]
+                                    "c_trace_superscalar", "c_trace_cwd", "c_work", "c_work_trace"] for opt in C_OPTS]
 # Host-CPU tests (they boot the CPU) -- rerun on the superscalar pipeline at every SS_WIDTHS width.
 HOST_TESTS = {"host_launch", "host_two_launches", "host_bad_launch", "host_no_gpu", "host_fault"}
-HOST_C_TESTS = {"c_vec_add", "c_identity", "c_two_launches", "c_relu", "c_bad_launch"}
-TESTS = {"identity": test_identity, "stack": test_stack, "vec_add": test_vec_add,
-         "divergent": test_divergent, "runaway": test_runaway,
+HOST_C_TESTS = {"c_vec_add", "c_identity", "c_two_launches", "c_relu", "c_bad_launch", "c_work"}
+TESTS = {"identity": test_identity, "items_grid": test_items_grid, "stack": test_stack, "vec_add": test_vec_add,
+         "divergent": test_divergent, "uneven": test_uneven, "runaway": test_runaway,
          "bad_launch": test_bad_launch, "ram_too_small": test_ram_too_small,
          "host_launch": test_host_launch, "host_two_launches": test_host_two_launches,
          "host_bad_launch": test_host_bad_launch, "host_no_gpu": test_host_no_gpu,
@@ -785,13 +1058,25 @@ C_TESTS = {"c_vec_add": test_c_vec_add, "c_identity": test_c_identity, "c_two_la
            "c_opt_guard": test_c_opt_guard, "c_run_test_superscalar": test_c_run_test_superscalar,
            "c_emul_superscalar": test_c_emul_superscalar, "c_trace": test_c_trace,
            "c_trace_summary": test_c_trace_summary, "c_trace_superscalar": test_c_trace_superscalar,
-           "c_trace_cwd": test_c_trace_cwd}
+           "c_trace_cwd": test_c_trace_cwd, "c_work": test_c_work, "c_work_trace": test_c_work_trace}
+
+# Work launches (LAUNCH.R): (test name, keyword args).
+WORK_CASES = [
+    *[("items_work", {"n": n}) for n in (1, 31, 32, 33, 127, 128, 129, 1000, 70000, 0)],
+    *[("host_work", {"n": n}) for n in (1, 33, 1000, 0)],
+    ("host_work_two",   {"n1": 100, "n2": 300}),
+    ("host_work_fault", {"n": 200, "kernel": "bad_instr"}),
+    ("host_work_fault", {"n": 200, "kernel": "runaway"}),
+]
+WORK_TESTS = {"items_work": test_items_work, "host_work": test_host_work,
+              "host_work_two": test_host_work_two, "host_work_fault": test_host_work_fault}
+HOST_WORK_TESTS = {"host_work", "host_work_two", "host_work_fault"}
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run grid-launch assembly kernel tests.")
-    parser.add_argument("--kernels", nargs="+", choices=sorted(TESTS) + sorted(C_TESTS),
-                        default=sorted(TESTS) + sorted(C_TESTS))
+    every = sorted(TESTS) + sorted(C_TESTS) + sorted(WORK_TESTS)
+    parser.add_argument("--kernels", nargs="+", choices=every, default=every)
     args = parser.parse_args()
 
     passed = failed = 0
@@ -819,6 +1104,18 @@ def main():
         print(f"{'PASS' if ok else 'FAIL'}: {label}")
         passed += ok
         failed += not ok
+    for name, kw in WORK_CASES:
+        if name not in args.kernels:
+            continue
+        label = f"{name} " + " ".join(f"{k}={v}" for k, v in kw.items())
+        try:
+            ok = WORK_TESTS[name](**kw)
+        except Exception as e:
+            print(f"  [{label}] Exception: {e}")
+            ok = False
+        print(f"{'PASS' if ok else 'FAIL'}: {label}")
+        passed += ok
+        failed += not ok
 
     # Same host programs on the superscalar pipeline: same results expected.
     global SS_WIDTH
@@ -827,6 +1124,8 @@ def main():
         runs = [(n, f"{n} {tpb} threads x {nb} blocks", lambda n=n, tpb=tpb, nb=nb, extra=extra: TESTS[n](tpb, nb, **extra))
                 for n, tpb, nb, extra in CASES if n in HOST_TESTS]
         runs += [(n, f"{n} {opt}", lambda n=n, opt=opt: C_TESTS[n](opt)) for n, opt in C_CASES if n in HOST_C_TESTS]
+        runs += [(n, f"{n} " + " ".join(f"{k}={v}" for k, v in kw.items()), lambda n=n, kw=kw: WORK_TESTS[n](**kw))
+                 for n, kw in WORK_CASES if n in HOST_WORK_TESTS]
         for name, label, fn in runs:
             if name not in args.kernels:
                 continue

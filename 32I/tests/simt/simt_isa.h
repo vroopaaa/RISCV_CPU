@@ -120,6 +120,19 @@ static inline __attribute__((always_inline)) uint32_t simt_hw_tid(void) {
     asm volatile(".insn r 0x2B, 7, 3, %0, zero, zero" : "=r"(v));
     return v;
 }
+// This lane's Work item, 0..N-1 (IDENT selector 4). The same on every
+// hardware config; under the plain simt_launch it equals simt_global_id().
+static inline __attribute__((always_inline)) uint32_t simt_item_idx(void) {
+    uint32_t v;
+    asm volatile(".insn r 0x2B, 7, 4, %0, zero, zero" : "=r"(v));
+    return v;
+}
+// N, the launch's number of items (IDENT selector 5); gridDim*blockDim under simt_launch.
+static inline __attribute__((always_inline)) uint32_t simt_item_count(void) {
+    uint32_t v;
+    asm volatile(".insn r 0x2B, 7, 5, %0, zero, zero" : "=r"(v));
+    return v;
+}
 // threadIdx.x: bits [23:16] of the packed TID.
 static inline __attribute__((always_inline)) uint32_t simt_thread_idx(void) {
     return (simt_tid() >> 16) & 0xFF;
@@ -140,6 +153,16 @@ static inline __attribute__((always_inline)) void simt_launch(void (*kernel)(voi
     register void* a0 asm("a0") = args;
     uint32_t dims = (num_blocks << 16) | threads_per_block;
     asm volatile(".insn r 0x5B, 0, 0, zero, %0, %1" :: "r"(kernel), "r"(dims), "r"(a0) : "memory");
+}
+
+// Work launch (LAUNCH.R, custom-2 funct3 1): run kernel(args) once per item
+// i = 0..n-1 -- the kernel reads its item with simt_item_idx(). The GPU picks
+// threads per block, blocks and SMs from its own config, so the same program
+// gives the same results on any GPU; n = 0 runs nothing. Returns once every
+// item is done.
+static inline __attribute__((always_inline)) void simt_run(void (*kernel)(void*), uint32_t n, void* args) {
+    register void* a0 asm("a0") = args;
+    asm volatile(".insn r 0x5B, 1, 0, zero, %0, %1" :: "r"(kernel), "r"(n), "r"(a0) : "memory");
 }
 
 #endif // SIMT_ISA_H

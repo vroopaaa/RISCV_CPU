@@ -6,7 +6,8 @@
 
 Both programs are self-contained: each makes its own input and keeps its own
 buffers. This script passes them nothing. It builds each one (vit.c linked
-with every CRUDA kernel file, like a library), runs it on the emulator in
+with every CRUDA kernel file, like a library; vit_baseline.c with only
+kernels/print.c, for nn_printf), runs it on the emulator in
 scalar mode and superscalar at widths 2/4/10, and reads back what the
 program left in these globals:
 
@@ -23,13 +24,27 @@ It checks that each run halted, returned 0 and printed nothing to stderr,
 that both programs produced the same output in every mode, and prints the
 cycles side by side.
 
-Usage: python3 run_vit.py
+Whatever a program prints with nn_print / nn_printf (CRUDA/docs/design/
+console.md) is saved per mode in build/vit/<cruda|baseline>/output_<mode>.txt.
+With -v it is also shown live for the scalar runs, one line at a time as
+each program prints it, so you can see which step each program has reached.
+
+With --configs S_W ... it instead runs only vit.c, scalar, on the default
+emulator and on each GPU config build 32I/build/cfg/run_test_<S>_<W> (S SMs,
+W warps per SM; `make -C 32I config-builds`). The program is built once; its
+vit_out and its printed text (cycle numbers masked) must be the same on every
+config -- the GPU legos launch Work, so they don't depend on the hardware.
+The baseline never uses the GPU, so it is not rerun there.
+
+Usage: python3 run_vit.py [-v] [--configs S_W ...]
 Exit code 0 if the outputs match everywhere, 1 otherwise.
 """
 
+import argparse
 import os
 import re
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -41,6 +56,9 @@ import run_nn_tests as nt  # noqa: E402
 
 ref = nt.ref
 MODES = [("scalar", 0), ("superscalar", 2), ("superscalar", 4), ("superscalar", 10)]
+# (tag, mode, issue width, emulator) of every run of a program.
+RUNS = [("scalar" if m == "scalar" else f"w{w}", m, w, nt.RUN_TEST) for m, w in MODES]
+CFG_DIR = os.path.join(nt.RSVP, "32I", "build", "cfg")
 BUDGET = 4_000_000_000     # cycles; the baseline's 8-batch GEMM is ~800M
 OPT = "O2"                    # host code; GPU kernel files are always -O0
 
@@ -95,7 +113,18 @@ def step_names(source):
     return list(dict.fromkeys(names))
 
 
-def run_program(name, source, kernels, tiled, steps):
+PRINT_LOCK = threading.Lock()
+
+
+def echo_to(name):
+    """A function that shows one printed line of program `name`."""
+    def echo(line):
+        with PRINT_LOCK:
+            print(f"{name:<8} | {line}", flush=True)
+    return echo
+
+
+def run_program(name, source, kernels, tiled, steps, verbose, runs=RUNS):
     out, binf, syms = build(name, source, kernels)
     for st in steps:
         if f"vit_cycles_{st}" not in syms:
@@ -111,16 +140,18 @@ def run_program(name, source, kernels, tiled, steps):
     lo = min([syms["vit_out"][0]] + [syms[k][0] for k in counters])
     hi = max([syms["vit_out"][0] + want] + [syms[k][0] + 8 for k in counters])
 
-    def one_mode(mode, width):
-        tag = "scalar" if mode == "scalar" else f"w{width}"
-        return tag, nt.simulate(binf, BUDGET, lo, hi - lo,
-                                os.path.join(out, f"dump_{tag}.txt"), mode, width)
+    def one_run(tag, mode, width, emulator):
+        echo = echo_to(name) if verbose and tag == "scalar" else None
+        return tag, nt.simulate(binf, BUDGET, lo, hi - lo, os.path.join(out, f"dump_{tag}.txt"),
+                                mode, width, echo=echo, emulator=emulator)
 
-    with ThreadPoolExecutor(len(MODES)) as pool:       # the modes run in parallel
-        results = list(pool.map(lambda m: one_mode(*m), MODES))
+    with ThreadPoolExecutor(len(runs)) as pool:        # the runs go in parallel
+        results = list(pool.map(lambda r: one_run(*r), runs))
 
-    runs = {}
-    for tag, (a0, total, dump, stderr) in results:
+    done = {}
+    for tag, (a0, total, dump, stderr, printed) in results:
+        with open(os.path.join(out, f"output_{tag}.txt"), "w") as f:
+            f.write(printed or "")
         cyc = {k: int.from_bytes(dump[syms[k][0] - lo:syms[k][0] - lo + 8], "little")
                for k in counters}
         o = syms["vit_out"][0] - lo
@@ -136,20 +167,71 @@ def run_program(name, source, kernels, tiled, steps):
             problems.append(f"main returned {a0 - (1 << 32) if a0 >= 1 << 31 else a0}")
         if stderr.strip():
             problems.append("stderr: " + stderr.strip().splitlines()[0])
-        runs[tag] = dict(out=np.asarray(y, dtype=np.int64),
+        done[tag] = dict(out=np.asarray(y, dtype=np.int64),
                          steps=[cyc[f"vit_cycles_{st}"] for st in steps],
-                         model=cyc["vit_cycles"], total=total, problems=problems)
-    return runs
+                         model=cyc["vit_cycles"], total=total, problems=problems,
+                         printed=printed or "")
+    return done
+
+
+def mask_cycles(text):
+    """Printed text with every '<number> cycles' made ' N cycles', including
+    the spaces in front: numbers are right-aligned, so their width changes."""
+    return re.sub(r" *\d+ cycles", " N cycles", text)
+
+
+def run_configs(configs, steps, verbose):
+    """vit.c, scalar, on the default emulator and on each config build: the
+    output and the printed text (cycles masked) must not change."""
+    targets = [os.path.join("build", "cfg", f"run_test_{c}") for c in configs]
+    nt.run(["make", "-j", str(len(targets) + 1), "build/run_test", *targets], cwd=os.path.join(nt.RSVP, "32I"))
+    runs = [("scalar", "scalar", 0, nt.RUN_TEST)]
+    runs += [(f"cfg_{c}", "scalar", 0, os.path.join(CFG_DIR, f"run_test_{c}")) for c in configs]
+    cruda = run_program("cruda", os.path.join(HERE, "vit.c"), kernel_files(), True, steps, verbose, runs)
+    ok = True
+    ref_run = cruda["scalar"]
+    for tag, r in cruda.items():
+        for p in r["problems"]:
+            ok = False
+            print(f"FAIL  vit.c [{tag}]: {p}")
+        if tag == "scalar":
+            continue
+        if r["out"].shape != ref_run["out"].shape or (r["out"] != ref_run["out"]).any():
+            ok = False
+            n = int((r["out"] != ref_run["out"]).sum()) if r["out"].shape == ref_run["out"].shape else "all"
+            print(f"FAIL  [{tag}]: vit_out differs from the default build ({n} outputs)")
+        if mask_cycles(r["printed"]) != mask_cycles(ref_run["printed"]):
+            ok = False
+            print(f"FAIL  [{tag}]: printed text differs from the default build")
+
+    tags = list(cruda)
+    print("vit.c scalar, cycles per GPU config (SMs_warps; 'scalar' = default 4_4 build):\n")
+    print(f"{'step':<12}" + "".join(f"{t.replace('cfg_', ''):>11}" for t in tags))
+    for i, st in enumerate(steps + ["model"]):
+        vals = [cruda[t]["steps"][i] if st != "model" else cruda[t]["model"] for t in tags]
+        print(f"{st:<12}" + "".join(f"{v:>11,}" for v in vals))
+    print()
+    print("OUTPUTS MATCH ON EVERY CONFIG" if ok else "FAILED")
+    sys.exit(0 if ok else 1)
 
 
 def main():
-    nt.run(["make", "build/run_test"], cwd=os.path.join(nt.RSVP, "32I"))
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("-v", "--verbose", action="store_true",
+                    help="show what each program prints (scalar mode) while it runs")
+    ap.add_argument("--configs", nargs="+", metavar="S_W",
+                    help="run vit.c on these GPU config builds instead (e.g. 1_2 2_4 4_4 8_8)")
+    args = ap.parse_args()
     steps = step_names(os.path.join(HERE, "vit.c"))
+    if args.configs:
+        run_configs(args.configs, steps, args.verbose)
+    nt.run(["make", "build/run_test"], cwd=os.path.join(nt.RSVP, "32I"))
     with ThreadPoolExecutor(2) as pool:                 # both programs at once
         fc = pool.submit(run_program, "cruda", os.path.join(HERE, "vit.c"),
-                         kernel_files(), True, steps)
+                         kernel_files(), True, steps, args.verbose)
         fb = pool.submit(run_program, "baseline", os.path.join(HERE, "vit_baseline.c"),
-                         [], False, steps)
+                         [(os.path.join(nt.KERNELS, "print.c"), OPT)], False, steps,
+                         args.verbose)
         cruda, base = fc.result(), fb.result()
 
     ok = True

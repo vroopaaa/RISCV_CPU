@@ -143,6 +143,16 @@ def test_launch(results):
               dict(a0=device + 2, stderr=""), dict(a0=regs[A0], stderr=err))
 
 
+def test_launch_work(results):
+    binf, syms = build("launch_work", [os.path.join(GRID_TESTS, "identity.s")])
+    per_warp = (syms["kernel_end"] - syms["kernel"]) // 4
+    device = per_warp                # 2 blocks of 32 on SM 0 and SM 1, in parallel
+    for mode, width in MODES:
+        regs, _, err = simulate(binf, mode, width)
+        check(results, "LAUNCH.R device cycles included", mode, width,
+              dict(a0=device + 2, stderr=""), dict(a0=regs[A0], stderr=err))
+
+
 def test_wrap(results):
     start = (1 << 32) - 3
     binf, _ = build("wrap")
@@ -191,6 +201,7 @@ def main():
     test_same_cycle(results)
     test_total(results)
     test_launch(results)
+    test_launch_work(results)
     test_wrap(results)
     test_system_other(results)
     passed = sum(results)

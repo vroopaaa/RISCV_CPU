@@ -183,6 +183,10 @@ void SIMTCore::exec_ident(int w, const CPU::InstructionFields& f) {
             case IDENT_BLOCK_DIM: write_reg(w, t, f.rd, block_dim);       break;
             case IDENT_GRID_DIM:  write_reg(w, t, f.rd, grid_dim);        break;
             case IDENT_HW_TID:    write_reg(w, t, f.rd, hw_tid(w, t));    break;
+            case IDENT_ITEM_IDX:
+                write_reg(w, t, f.rd, item_base + warp.warp_in_block * THREADS_PER_WARP + (uint32_t)t);
+                break;
+            case IDENT_ITEM_COUNT: write_reg(w, t, f.rd, item_count);     break;
             default: break; // unknown selector: no-op, same posture as the other unimplemented SIMT ops
         }
     }
@@ -233,8 +237,10 @@ uint64_t SIMTCore::run_block(const BlockLaunch& b, bool* timed_out, uint64_t max
         return 0;
     }
 
-    block_dim = b.block_dim;
-    grid_dim  = b.grid_dim;
+    block_dim  = b.block_dim;
+    grid_dim   = b.grid_dim;
+    item_base  = b.item_base;
+    item_count = b.item_count;
     int nwarps = (int)((b.block_dim + THREADS_PER_WARP - 1) / THREADS_PER_WARP);
 
     for (int w = 0; w < nwarps; w++)
@@ -293,7 +299,7 @@ const char* SIMTCore::unsupported_name(const CPU::InstructionFields& f) {
             switch (f.funct3) {
                 case SIMT_WSPAWN: return "SIMT_WSPAWN"; // needs the Phase 4 scheduler
                 case SIMT_BAR:    return "SIMT_BAR";    // needs the Phase 4 scheduler
-                case SIMT_IDENT:  return ((uint8_t)f.funct7 <= IDENT_HW_TID) ? nullptr : "SIMT_IDENT";
+                case SIMT_IDENT:  return ((uint8_t)f.funct7 <= IDENT_ITEM_COUNT) ? nullptr : "SIMT_IDENT";
                 default:          return nullptr;
             }
         case CPU::OPCODE_LAUNCH: return "LAUNCH";   // no launching from inside a kernel

@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker><marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker></defs>
+<rect width="1200" height="900" fill="#ffffff"/>
+<text x="600" y="50" text-anchor="middle" font-size="28" font-weight="bold" fill="#111827">One ViT block (Sparse-ViT-Det) on RSVP</text>
+<text x="600" y="80" text-anchor="middle" font-size="15" fill="#4b5563">int8 tensors, value = q · 2^-f  ·  8 batches × 32 tokens, width 384, 6 heads of 64</text>
+<text x="330.0" y="117" text-anchor="middle" font-size="17" font-weight="bold" fill="#374151" letter-spacing="1">ATTENTION</text>
+<text x="890.0" y="117" text-anchor="middle" font-size="17" font-weight="bold" fill="#374151" letter-spacing="1">MLP</text>
+<rect x="100" y="130" width="460" height="60" rx="8" fill="#eef0f3" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="118" y="156" font-size="17" font-weight="bold" fill="#111827">X</text>
+<text x="118" y="177" font-size="13.5" fill="#374151">input: 8 batches × 32 tokens</text>
+<text x="546" y="178" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="330.0" y1="190" x2="330.0" y2="214" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="216" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="126" cy="246" r="14" fill="#c2410c"/>
+<text x="126" y="251" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">1</text>
+<text x="150" y="242" font-size="17" font-weight="bold" fill="#111827">LayerNorm 1</text>
+<text x="150" y="263" font-size="13.5" fill="#374151">XN = LN(X), per row</text>
+<rect x="498" y="225" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="522" y="240" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="546" y="264" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="330.0" y1="276" x2="330.0" y2="300" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="302" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="126" cy="332" r="14" fill="#1d4ed8"/>
+<text x="126" y="337" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">2</text>
+<text x="150" y="328" font-size="17" font-weight="bold" fill="#111827">QKV projection</text>
+<text x="150" y="349" font-size="13.5" fill="#374151">QKV = XN · Wqkv</text>
+<rect x="498" y="311" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="522" y="326" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="546" y="350" text-anchor="end" font-size="13.5" fill="#111827">256 × 1152, f=5</text>
+<line x1="330.0" y1="362" x2="330.0" y2="386" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="388" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="126" cy="418" r="14" fill="#1d4ed8"/>
+<text x="126" y="423" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">3</text>
+<text x="150" y="414" font-size="17" font-weight="bold" fill="#111827">Scores</text>
+<text x="150" y="435" font-size="13.5" fill="#374151">S = Q·Kᵀ / 8, per batch, head</text>
+<rect x="498" y="397" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="522" y="412" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="546" y="436" text-anchor="end" font-size="13.5" fill="#111827">48 × (32×32), f=4</text>
+<line x1="330.0" y1="448" x2="330.0" y2="472" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="474" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="126" cy="504" r="14" fill="#c2410c"/>
+<text x="126" y="509" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">4</text>
+<text x="150" y="500" font-size="17" font-weight="bold" fill="#111827">Softmax</text>
+<text x="150" y="521" font-size="13.5" fill="#374151">P = softmax(S), per row</text>
+<rect x="498" y="483" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="522" y="498" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="546" y="522" text-anchor="end" font-size="13.5" fill="#111827">48 × (32×32), f=7</text>
+<line x1="330.0" y1="534" x2="330.0" y2="558" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="560" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="126" cy="590" r="14" fill="#1d4ed8"/>
+<text x="126" y="595" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">5</text>
+<text x="150" y="586" font-size="17" font-weight="bold" fill="#111827">Weighted sum</text>
+<text x="150" y="607" font-size="13.5" fill="#374151">O = P · V, per batch, head</text>
+<rect x="498" y="569" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="522" y="584" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="546" y="608" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="330.0" y1="620" x2="330.0" y2="644" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="646" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="126" cy="676" r="14" fill="#1d4ed8"/>
+<text x="126" y="681" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">6</text>
+<text x="150" y="672" font-size="17" font-weight="bold" fill="#111827">Output projection</text>
+<text x="150" y="693" font-size="13.5" fill="#374151">A = O · Wo</text>
+<rect x="498" y="655" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="522" y="670" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="546" y="694" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="330.0" y1="706" x2="330.0" y2="730" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="100" y="732" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="126" cy="762" r="14" fill="#c2410c"/>
+<text x="126" y="767" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">7</text>
+<text x="150" y="758" font-size="17" font-weight="bold" fill="#111827">Residual 1</text>
+<text x="150" y="779" font-size="13.5" fill="#374151">X1 = X + A</text>
+<rect x="498" y="741" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="522" y="756" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="546" y="780" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=4</text>
+<rect x="660" y="130" width="460" height="60" rx="8" fill="#eef0f3" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="678" y="156" font-size="17" font-weight="bold" fill="#111827">X1</text>
+<text x="678" y="177" font-size="13.5" fill="#374151">residual stream, from step 7</text>
+<text x="1106" y="178" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=4</text>
+<line x1="890.0" y1="190" x2="890.0" y2="214" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="216" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="686" cy="246" r="14" fill="#c2410c"/>
+<text x="686" y="251" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">8</text>
+<text x="710" y="242" font-size="17" font-weight="bold" fill="#111827">LayerNorm 2</text>
+<text x="710" y="263" font-size="13.5" fill="#374151">XN2 = LN(X1), per row</text>
+<rect x="1058" y="225" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="1082" y="240" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="1106" y="264" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="890.0" y1="276" x2="890.0" y2="300" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="302" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="686" cy="332" r="14" fill="#1d4ed8"/>
+<text x="686" y="337" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">9</text>
+<text x="710" y="328" font-size="17" font-weight="bold" fill="#111827">MLP layer 1 (FC1)</text>
+<text x="710" y="349" font-size="13.5" fill="#374151">H = XN2 · W1</text>
+<rect x="1058" y="311" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="1082" y="326" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="1106" y="350" text-anchor="end" font-size="13.5" fill="#111827">256 × 1536, f=5</text>
+<line x1="890.0" y1="362" x2="890.0" y2="386" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="388" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="686" cy="418" r="14" fill="#c2410c"/>
+<text x="686" y="423" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">10</text>
+<text x="710" y="414" font-size="17" font-weight="bold" fill="#111827">GELU</text>
+<text x="710" y="435" font-size="13.5" fill="#374151">G = GELU(H), 256-entry table</text>
+<rect x="1058" y="397" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="1082" y="412" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="1106" y="436" text-anchor="end" font-size="13.5" fill="#111827">256 × 1536, f=5</text>
+<line x1="890.0" y1="448" x2="890.0" y2="472" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="474" width="460" height="60" rx="8" fill="#dbeafe" stroke="#1d4ed8" stroke-width="1.5"/>
+<circle cx="686" cy="504" r="14" fill="#1d4ed8"/>
+<text x="686" y="509" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">11</text>
+<text x="710" y="500" font-size="17" font-weight="bold" fill="#111827">MLP layer 2 (FC2)</text>
+<text x="710" y="521" font-size="13.5" fill="#374151">F = G · W2</text>
+<rect x="1058" y="483" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="1082" y="498" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="1106" y="522" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=5</text>
+<line x1="890.0" y1="534" x2="890.0" y2="558" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="560" width="460" height="60" rx="8" fill="#fde7c8" stroke="#c2410c" stroke-width="1.5"/>
+<circle cx="686" cy="590" r="14" fill="#c2410c"/>
+<text x="686" y="595" text-anchor="middle" font-size="14" font-weight="bold" fill="#ffffff">12</text>
+<text x="710" y="586" font-size="17" font-weight="bold" fill="#111827">Residual 2</text>
+<text x="710" y="607" font-size="13.5" fill="#374151">Y = X1 + F</text>
+<rect x="1058" y="569" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="1082" y="584" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="1106" y="608" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=4</text>
+<line x1="890.0" y1="620" x2="890.0" y2="644" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="646" width="460" height="60" rx="8" fill="#eef0f3" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="678" y="672" font-size="17" font-weight="bold" fill="#111827">Y</text>
+<text x="678" y="693" font-size="13.5" fill="#374151">block output</text>
+<text x="1106" y="694" text-anchor="end" font-size="13.5" fill="#111827">256 × 384, f=4</text>
+<path d="M100,160.0 H68 V762.0 H98" fill="none" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#arg)"/>
+<text x="60" y="461.0" font-size="13" fill="#7c3aed" text-anchor="middle" transform="rotate(-90 60 461.0)">skip: X</text>
+<path d="M1120,160.0 H1152 V590.0 H1122" fill="none" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#arg)"/>
+<text x="1166" y="375.0" font-size="13" fill="#7c3aed" text-anchor="middle" transform="rotate(90 1166 375.0)">skip: X1</text>
+<path d="M560,762.0 H610.0 V160.0 H658" fill="none" stroke="#374151" stroke-width="2" marker-end="url(#ar)"/>
+<rect x="660" y="736" width="48" height="20" rx="4" fill="#1d4ed8"/>
+<text x="684" y="751" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">NPU</text>
+<text x="720" y="751" font-size="14" fill="#111827">NPU: matrix multiply on 16×16 int8 tiles</text>
+<rect x="660" y="764" width="48" height="20" rx="4" fill="#c2410c"/>
+<text x="684" y="779" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#ffffff">GPU</text>
+<text x="720" y="779" font-size="14" fill="#111827">GPU: 4 SMs, element-wise and per-row steps</text>
+<rect x="660" y="792" width="48" height="20" rx="4" fill="#eef0f3" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="720" y="807" font-size="14" fill="#111827">tensor in memory</text>
+<line x1="660" y1="830" x2="706" y2="830" stroke="#7c3aed" stroke-width="2.5" marker-end="url(#arg)"/>
+<text x="720" y="835" font-size="14" fill="#111827">residual (skip) connection</text>
+<text x="600" y="876" text-anchor="middle" font-size="13.5" fill="#4b5563">f = fractional bits. Shapes are rows × columns; scores and softmax are 48 matrices (8 batches × 6 heads) of 32 × 32. The host CPU launches each step and waits for it.</text>
+</svg>

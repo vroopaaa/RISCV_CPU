@@ -6,7 +6,9 @@ Timing/microarchitecture accuracy is not a current goal — "pipeline" below ref
 sequential stage-by-stage instruction lifecycle, not an overlapped/hazard-aware HW pipeline.
 32I also has an additive in-order superscalar mode, an NPU, and a CUDA-style SIMT GPU
 (multi-SM) that host programs launch kernels onto — see the sections below.
-Current SIMT/GPU work lives on branch `cuda_prototype`.
+On top of 32I sits **CRUDA**, a library of neural-network "legos" (NPU + GPU) and the first
+model built from them (one Sparse-ViT-Det ViT block) — see "CRUDA" below.
+Current SIMT/GPU/CRUDA work lives on branch `cuda_prototype`.
 
 ## Layout
 
@@ -25,6 +27,9 @@ Current SIMT/GPU work lives on branch `cuda_prototype`.
   `superscalar-analysis/`), `CUDA/plan.md` (SIMT design, current rules),
   `CUDA/grid_launch_plan.md` (grid-launch design, implemented), `CUDA/progress.md` (history).
 - `simulation/` — Python prototype of the SIMT model (validated before the C++ port).
+- `CRUDA/` — the lego library and models on 32I (see "CRUDA" below).
+- `ips/SIMT.md` — SIMT IP notes; `experiments/Spiral fovea/` — standalone Python
+  experiment (foveated sampling), unrelated to the emulator build.
 
 Each extension directory is self-contained and independently buildable:
 ```
@@ -38,6 +43,7 @@ Each extension directory is self-contained and independently buildable:
                         # cross-compiled rv32im (run on the emulator), diffs the results
   tests/npu/           # 32I only — NPU matmul test generator, see "NPU" below
   tests/simt/          # 32I only — SIMT/GPU tests, see "SIMT GPU" below
+  tests/cycle/         # 32I only — rdcycle/rdcycleh tests (`make run-cycle-tests`)
   Makefile             # `make` builds src/main.cpp demo; `make run-test` builds+runs
                         # tests/basic against CPU.cpp/memory.cpp/NPU.cpp/SIMT.cpp/
                         # GridLauncher.cpp directly. Every object depends on every header
@@ -55,7 +61,25 @@ State: 32 general-purpose registers (`x0`-`x31`, `x0` hardwired to 0 via
 `start.s`'s `_end: j _end`; queryable via `is_halted()`, overridable via `set_pc()` for
 harnesses loading at a non-zero base), and a `Memory*` (flat byte-addressable
 `std::vector<uint8_t>`, little-endian, bounds-checked read/write at byte/halfword/word
-granularity).
+granularity). `tests/basic/main.cpp` and `tests/python/link.ld` give it 64MB of RAM (room
+for the ViT's weights/activations).
+
+**Console:** a store of any width to `Memory::CONSOLE_ADDR` (`0x90000000`) prints its low
+byte on stdout (flushed on `'\n'`); a load returns 0. Only committed stores reach it, so a
+squashed superscalar slot never prints. `run_test` prints `--- Program Output ---` before
+the run loop, so program text sits between that line and `--- Final State ---`
+(`CRUDA/docs/design/console.md`).
+
+**Cycle counter:** `cycle_count` is readable by programs through `rdcycle`/`rdcycleh`
+(SYSTEM `0x73`, Zicntr) — the only SYSTEM instructions supported; anything else (ECALL,
+EBREAK, other CSRs) prints an error and is ignored. `set_cycle_count()` presets it for
+harnesses (`run_test`'s optional 8th arg). Design: `CRUDA/docs/design/cycle_counter.md`.
+
+**Token-selection unit (custom-3 `0x7B`):** hidden state for greedy token selection — a
+block map (`blk`, `blk.clr`: test-and-claim a cell and block its 3×3 neighbourhood on a
+32/64-wide grid) and 1024 bucket heads (`bkt.clr`, `bkt.ins`, `bkt.head`). 1 cycle each,
+writes rd for blk/bkt.ins/bkt.head. The design docs its comments cite
+(`tests/FixationSampling/doc/`) are not in the tree.
 
 Per-cycle stage sequence, called explicitly by the driving `main()` loop:
 1. **fetch()** — read 32-bit instruction at `pc` from memory, default `next_pc = pc + 4`,
@@ -85,8 +109,9 @@ An additive mode alongside the scalar stages: `fetch_n`/`decode_all`/`hazard_sca
 `execute_m`/`read_m`/`writeback_m`, reusing the per-instruction helpers
 `decode_one`/`execute_one`/`read_one` (also used by `SIMTCore`). In-order issue of an n-wide
 window (`set_issue_width`, max `MAX_ISSUE_WIDTH`=10); `hazard_scan` takes the largest safe
-prefix: RAW within the window, memory-port classes (`MemClass`: stores / NPU bank A / bank
-B), jumps end the window, and a LAUNCH always issues alone. Branches are predicted with a
+prefix: RAW within the window, memory-port classes (`MemClass`: stores / NPU bank A / B / C
+(bias load) / token-selection block map / bucket heads — one of each per window), jumps end
+the window, and a LAUNCH always issues alone. Branches are predicted with a
 128-entry BTB; slots after a branch are speculative and squashed on a mispredict (slot 0
 never is). Selected by `tests/basic/main.cpp`'s mode arg (`emul -mode superscalar`).
 Design: `docs/superscalar.md`; measurements/history: `docs/superscalar-progress.md`.
@@ -112,6 +137,18 @@ a register nor the scalar mem_read/write path:
   destination is a plain row-major matrix, not a contiguous tile.
 - funct3 3: general-purpose debug instruction, unrelated to the NPU itself — prints an
   N×N (`rs2`=N) region of memory at `rs1` via a new `Memory::print_matrix()`.
+- funct3 4 (load bias): 16 int32 at `rs1` broadcast down C's columns (`BIAS_ADDR`, a
+  write-only port), so a tile starts from its bias instead of zero.
+- funct3 5 (store C as int8): the **output stage** — `sat8(rshift(C, shift))` with
+  `shift` = `rs2`, zero outside M×N — written as one contiguous int8 tile at `rs1`
+  (MMIO view: `OUT_SHIFT_ADDR`, read-only `OUT8_ADDR`). Design:
+  `CRUDA/docs/design/npu_output_stage.md`.
+- funct3 6 (`load_b_t`): like funct3 1 but writes B transposed (`B[i][j] = src[j][i]`),
+  for `A·Bᵀ` without a transpose pass (`CRUDA/docs/design/gemm_bt.md`).
+
+C wrappers for all of these: `32I/tests/npu/npu_isa.h`. Every NPU instruction costs 1
+cycle (models a 256-byte/cycle on-chip path; bus/DRAM cost not modelled, so NPU cycle
+counts are lower bounds).
 
 `Memory` also gained `read_block` and two `dump_range` overloads (stdout, and a file-path
 variant for test harnesses that need to read a region back programmatically).
@@ -119,7 +156,8 @@ variant for test harnesses that need to read a region back programmatically).
 Bigger-than-one-tile matmuls are tiled in software. `tests/npu/c_tests/` has two templates,
 driven by `tests/npu/run_npu_tests.py` (random A/B, cross-compile, run, diff against an
 independent Python matmul; `--template 1|2`, `--sizes`, `--seed`, `--low/--high`,
-`--cycles`):
+`--cycles`, `--mode`/`--issue-width`; `--output-stage` runs
+`c_tests/output_stage_template.c`'s single-tile cases for funct3 4/5/6):
 - `matmul_template.c` (`--template 1`) — original per-word MMIO `npu_write32` loop per tile.
 - `matmul_template_2.c` (`--template 2`, default) — uses the custom-0 instructions above.
   Its A/B are generated **tile-major** (each 16×16 tile stored contiguously, tiles visited
@@ -128,8 +166,8 @@ independent Python matmul; `--template 1|2`, `--sizes`, `--seed`, `--low/--high`
   result matrix is still written out plain row-major (funct3 2's strided store) since
   nothing downstream needs it tiled.
 
-Also: `tests/basic/main.cpp` and `tests/python/link.ld` had RAM bumped 1M→4M (room for
-larger tiled results at a fixed offset), and `main.cpp` gained optional argv dump-region
+Also: `tests/basic/main.cpp` and `tests/python/link.ld` had RAM bumped 1M→4M→64M, and
+`main.cpp` gained optional argv dump-region
 args (base/offset/file path) instead of unconditionally dumping a fixed region on every run.
 
 `run_npu_tests_2.py` is the same check with the K-tile loop unrolled in Python (removing
@@ -172,6 +210,59 @@ A CUDA-style GPU the host CPU launches kernels onto. Design rules: `docs/CUDA/pl
   code onto the path of lanes SPLIT switched off. A split region should pass results out
   through memory, not through a variable read after the JOIN. Assembly programs use
   `tests/simt/grid_tests/simt_macros.inc`.
+
+## CRUDA (lego library on 32I)
+
+A library of small, network-agnostic NN operations ("legos"); a network is a host C
+program that calls legos in order. Shared rules: `CRUDA/docs/design/00-overview.md`; one
+design file per lego next to it.
+- **Rules:** tensors between legos are int8 (int32 accumulation, int32 bias); requantize
+  with `sat8(rshift(v, s))` (rounding shift, halves toward +inf) — the NPU output stage does
+  exactly this. Every tensor is stored as padded 16×16 tiles (256 contiguous bytes,
+  row-major inside, tiles row-major), passed as first-tile pointer + `ldt` (tiles per
+  tile-row), so a sub-matrix is just a view. Padding is zero. Inputs are generated
+  tile-major — there is no packing step.
+- **Layout:** `include/nn.h` (all host wrappers + inline helpers: `nn_off`, `nn_rshift`,
+  `nn_sat8`, `nn_isqrt64`, `nn_cycles` (rdcycle), `nn_putc`); `kernels/*.c`; `ref/nn_ref.py`
+  (Python reference); `tests/t_*.c`; `link.ld` (64MB RAM, 16-byte-aligned stack top with a
+  link-time ASSERT — `%lld` varargs need it).
+- **NPU legos:** `nn_gemm` (`Y = sat8(rshift(X·W + bias, shift))`, any M/K/N, tiled on the
+  host) and `nn_gemm_bt` (`X·Wtᵀ` via `load_b_t`), sharing one always_inline `gemm_core`
+  in `gemm.c`.
+- **GPU legos** (launched with `simt_launch`, kernel files compiled -O0): `nn_lut8`
+  (256-entry int8 table), `nn_add`/`nn_mul` (`eltwise.c`, with per-operand scale-up
+  shifts), `nn_softmax` (uint16 exp table, P at f=7), `nn_layernorm` (integer, `isqrt`;
+  gamma int8, beta int32). Row-wise legos use one-warp blocks (`NN_ROW_THREADS`=32).
+- **Console:** `nn_print`/`nn_printf` (`kernels/print.c`, compiled -O2) — subset of printf
+  (`%d %i %u %x %X %c %s %%`, flags `-`/`0`, width, `l`/`ll`); no libgcc, so 64-bit decimal
+  uses 16-bit-chunk long division. Host code only, keep out of timed regions.
+- **Tests:** `run_nn_tests.py` (`--lego <name>` repeatable, `--large`, `--seed`, `--opt`):
+  per lego (`gemm gemm_bt lut8 eltwise softmax layernorm` + `cycles isqrt print`) it
+  generates data in Python, links the test with the lego's kernels (each at its own -O
+  level), runs scalar and superscalar 1/2/4/10, checks bit-exact output, zero padding,
+  untouched neighbours/guards, stderr, and (for print) the printed text. `simulate()`
+  returns `(a0, cycles, dump, stderr, output)` and can echo program output live.
+
+### Sparse-ViT-Det model (`CRUDA/models/sparse_vit_det/`)
+
+One ViT encoder block, written twice as user-style programs: `vit.c` (CRUDA legos) and
+`vit_baseline.c` (same integer arithmetic, plain C on the host). Design: `vit_block.md`;
+sizes/number formats: `vit.h` (`VIT_NUM_BATCHES` = 1/2/4/6/8 batches of 32 tokens, width
+384, 6 heads of 64, MLP 1536 — the user sets it). 12 steps, each timed with `nn_cycles()`
+into `vit_cycles_<step>` and printed with `nn_printf`: LN1 → QKV (NPU) → scores
+`Q·Kᵀ/8` per batch×head (`nn_gemm_bt`) → softmax → P·V (NPU) → out-proj (NPU) →
+residual 1 → LN2 → FC1 (NPU) → GELU (`nn_lut8`) → FC2 (NPU) → residual 2. Each tensor's
+power-of-two scale (fractional bits f) and every shift are documented in `vit.h`.
+- `make_input.py` writes the inputs (seed 1) into `input/row_major/` and
+  `input/tile_major/` (X at f=5; Wqkv, Wo, W1 at f=9; W2 at f=10; exp and GELU tables); the C
+  files `#include` them. `temp/` holds a float PyTorch reference and a viz-data exporter.
+- `run_vit.py [-v]` builds both, runs each in scalar + superscalar 2/4/10 (both programs and
+  all modes in parallel, 8 emulator processes), checks they halted/returned 0/no stderr,
+  that outputs match exactly, and prints per-step cycles side by side; program text is
+  saved to `build/vit/<cruda|baseline>/output_<mode>.txt`, `-v` streams the scalar runs live.
+- `report/` — weekly-report material: `vit_block.svg/.png` (4:3 block diagram) and
+  `vit_results.md` (cycle tables at 8 batches: CRUDA ≈1.87M vs baseline ≈3.24B cycles
+  scalar; GPU steps ≈1.0M cycles in every mode and dominate CRUDA at wider hosts).
 
 ## Vector extension (32IV, in progress)
 
@@ -227,6 +318,10 @@ Next planned work (per user): vector arithmetic instructions, then test cases.
   memory dumps (`run_arch_test.py`). See `README.md` there for the full manual-run walkthrough.
 - `32I/tests/old/` exists but is superseded/untracked — don't treat it as current.
 - `32I/tests/npu/run_npu_tests.py`: NPU matmul correctness harness — see "NPU" above.
+- `32I/tests/cycle/run_cycle_tests.py` (`make -C 32I run-cycle-tests`): assembly programs
+  checking rdcycle/rdcycleh values (incl. a 64-bit read across the 2^32 wrap, LAUNCH cycles,
+  non-counter SYSTEM errors), scalar and superscalar.
+- `CRUDA/run_nn_tests.py` and `CRUDA/models/sparse_vit_det/run_vit.py` — see "CRUDA" above.
 - `32I/tests/simt/`: `regfile_test.cpp` (register-file structure); `run_simt_tests.py` +
   `harness.cpp` + `c_tests/` (older single-warp C kernels, `start_simt.s`);
   **`run_grid_tests.py`** (`make -C 32I run-grid-tests`, part of `run-simt-tests`) — the main

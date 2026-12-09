@@ -162,55 +162,88 @@ static int weighted_values(const int8_t* P, const int8_t* QKV, int8_t* O, uint32
     return r;
 }
 
+// Progress on the console (nn_printf, CRUDA/docs/design/console.md): one
+// line per finished step. end() takes the step's cycles before printing, so
+// the printing isn't counted; vit_cycles is the sum of the steps.
+static uint64_t t_start;
+static unsigned steps_done;
+
+static void begin(void) {
+    t_start = nn_cycles();
+}
+
+static uint64_t end(const char* name, int rc) {
+    uint64_t c = nn_cycles() - t_start;
+    vit_cycles += c;
+    steps_done++;
+    nn_printf("step %2u  %-11s %10llu cycles%s\n", steps_done, name, c,
+              rc != 0 ? "  FAILED: a lego rejected its parameters" : "");
+    return c;
+}
+
 int main(void) {
+    nn_printf("vit.c: CRUDA (NPU + GPU), %u batch(es), %u x %u input\n",
+              VIT_NUM_BATCHES, VIT_ROWS, VIT_DIM);
     for (uint32_t c = 0; c < VIT_DIM; c++) {
         ln_gamma[c] = VIT_LN_ONE;
         ln_beta[c]  = 0;
     }
 
-    uint64_t t0 = nn_cycles();
-    int r = nn_layernorm(X, VIT_LDT, XN, VIT_LDT, VIT_ROWS, VIT_DIM, ln_gamma, ln_beta, 0);
-    uint64_t t1 = nn_cycles();
-    r |= nn_gemm(XN, VIT_LDT, Wqkv, VIT_LDT_QKV, 0,
+    int r = 0, rc;
+    begin();
+    rc = nn_layernorm(X, VIT_LDT, XN, VIT_LDT, VIT_ROWS, VIT_DIM, ln_gamma, ln_beta, 0);
+    vit_cycles_layernorm1 = end("layernorm1", rc);
+    r |= rc;
+    begin();
+    rc = nn_gemm(XN, VIT_LDT, Wqkv, VIT_LDT_QKV, 0,
                  QKV, VIT_LDT_QKV, VIT_ROWS, VIT_DIM, VIT_QKV, VIT_QKV_SHIFT);
-    uint64_t t2 = nn_cycles();
-    r |= attention_scores(QKV, S, VIT_SCORE_SHIFT);
-    uint64_t t3 = nn_cycles();
-    r |= nn_softmax(S, VIT_LDT_S, P, VIT_LDT_S, VIT_S_ROWS, VIT_BATCH, exp_table);
-    uint64_t t4 = nn_cycles();
-    r |= weighted_values(P, QKV, O, VIT_PV_SHIFT);
-    uint64_t t5 = nn_cycles();
-    r |= nn_gemm(O, VIT_LDT, Wo, VIT_LDT, 0,
+    vit_cycles_qkv = end("qkv", rc);
+    r |= rc;
+    begin();
+    rc = attention_scores(QKV, S, VIT_SCORE_SHIFT);
+    vit_cycles_scores = end("scores", rc);
+    r |= rc;
+    begin();
+    rc = nn_softmax(S, VIT_LDT_S, P, VIT_LDT_S, VIT_S_ROWS, VIT_BATCH, exp_table);
+    vit_cycles_softmax = end("softmax", rc);
+    r |= rc;
+    begin();
+    rc = weighted_values(P, QKV, O, VIT_PV_SHIFT);
+    vit_cycles_pv = end("pv", rc);
+    r |= rc;
+    begin();
+    rc = nn_gemm(O, VIT_LDT, Wo, VIT_LDT, 0,
                  A, VIT_LDT, VIT_ROWS, VIT_DIM, VIT_DIM, VIT_PROJ_SHIFT);
-    uint64_t t6 = nn_cycles();
-    r |= nn_add(X, VIT_LDT, 0, A, VIT_LDT, 0, X1, VIT_LDT, VIT_ROWS, VIT_DIM, VIT_RES_SHIFT);
-    uint64_t t7 = nn_cycles();
-    r |= nn_layernorm(X1, VIT_LDT, XN2, VIT_LDT, VIT_ROWS, VIT_DIM, ln_gamma, ln_beta, 0);
-    uint64_t t8 = nn_cycles();
-    r |= nn_gemm(XN2, VIT_LDT, W1, VIT_LDT_HID, 0,
+    vit_cycles_proj = end("proj", rc);
+    r |= rc;
+    begin();
+    rc = nn_add(X, VIT_LDT, 0, A, VIT_LDT, 0, X1, VIT_LDT, VIT_ROWS, VIT_DIM, VIT_RES_SHIFT);
+    vit_cycles_residual1 = end("residual1", rc);
+    r |= rc;
+    begin();
+    rc = nn_layernorm(X1, VIT_LDT, XN2, VIT_LDT, VIT_ROWS, VIT_DIM, ln_gamma, ln_beta, 0);
+    vit_cycles_layernorm2 = end("layernorm2", rc);
+    r |= rc;
+    begin();
+    rc = nn_gemm(XN2, VIT_LDT, W1, VIT_LDT_HID, 0,
                  H, VIT_LDT_HID, VIT_ROWS, VIT_DIM, VIT_HIDDEN, VIT_FC1_SHIFT);
-    uint64_t t9 = nn_cycles();
-    r |= nn_lut8(H, VIT_LDT_HID, G, VIT_LDT_HID, VIT_ROWS, VIT_HIDDEN, gelu_table);
-    uint64_t t10 = nn_cycles();
-    r |= nn_gemm(G, VIT_LDT_HID, W2, VIT_LDT, 0,
+    vit_cycles_fc1 = end("fc1", rc);
+    r |= rc;
+    begin();
+    rc = nn_lut8(H, VIT_LDT_HID, G, VIT_LDT_HID, VIT_ROWS, VIT_HIDDEN, gelu_table);
+    vit_cycles_gelu = end("gelu", rc);
+    r |= rc;
+    begin();
+    rc = nn_gemm(G, VIT_LDT_HID, W2, VIT_LDT, 0,
                  F, VIT_LDT, VIT_ROWS, VIT_HIDDEN, VIT_DIM, VIT_FC2_SHIFT);
-    uint64_t t11 = nn_cycles();
-    r |= nn_add(X1, VIT_LDT, VIT_RES2_X1_UP, F, VIT_LDT, 0,
+    vit_cycles_fc2 = end("fc2", rc);
+    r |= rc;
+    begin();
+    rc = nn_add(X1, VIT_LDT, VIT_RES2_X1_UP, F, VIT_LDT, 0,
                 vit_out, VIT_LDT, VIT_ROWS, VIT_DIM, VIT_RES2_SHIFT);
-    uint64_t t12 = nn_cycles();
+    vit_cycles_residual2 = end("residual2", rc);
+    r |= rc;
 
-    vit_cycles_layernorm1 = t1 - t0;
-    vit_cycles_qkv       = t2 - t1;
-    vit_cycles_scores    = t3 - t2;
-    vit_cycles_softmax   = t4 - t3;
-    vit_cycles_pv        = t5 - t4;
-    vit_cycles_proj      = t6 - t5;
-    vit_cycles_residual1 = t7 - t6;
-    vit_cycles_layernorm2 = t8 - t7;
-    vit_cycles_fc1       = t9 - t8;
-    vit_cycles_gelu      = t10 - t9;
-    vit_cycles_fc2       = t11 - t10;
-    vit_cycles_residual2 = t12 - t11;
-    vit_cycles           = t12 - t0;
+    nn_printf("done: %llu cycles in the model, returning %d\n", vit_cycles, r);
     return r;
 }

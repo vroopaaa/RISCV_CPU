@@ -18,6 +18,14 @@ private:
     bool check_bounds(uint32_t address, uint32_t size);
 
 public:
+    // Console: a store of any width to CONSOLE_ADDR prints its low byte as a
+    // character on stdout (flushed at each '\n'); a load from it returns 0.
+    // Outside RAM and the NPU window, so it can't hide real data. Stores reach
+    // memory only from a committed instruction (a squashed superscalar slot
+    // never stores), so nothing is printed speculatively.
+    // CRUDA/docs/design/console.md.
+    static constexpr uint32_t CONSOLE_ADDR = 0x90000000;
+
     // Constructor initializes the memory size
     Memory(size_t size);
     size_t size() const { return mem_array.size(); } 

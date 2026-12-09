@@ -14,7 +14,12 @@ SECTIONS
   .bss    : { *(.sbss*) *(.bss*) *(COMMON) } > RAM
   _program_end = .;
 
-  _stack_top = ORIGIN(RAM) + LENGTH(RAM) - 4;
+  /* The RISC-V ABI keeps sp 16-byte aligned: va_arg finds a 64-bit variadic
+     argument (e.g. nn_printf's %llu) by aligning a stack address to 8, so an
+     sp that is only 4-byte aligned reads it one register off. */
+  _stack_top = ORIGIN(RAM) + LENGTH(RAM) - 16;
+
+  ASSERT(_stack_top % 16 == 0, "the stack top must be 16-byte aligned (RISC-V ABI)")
 
   ASSERT(_program_end <= 0x3F70000, "program overlaps the GPU lane stacks (ends above 0x3F70000)")
 }

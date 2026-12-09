@@ -118,9 +118,9 @@ private:
     // Which of rs1/rs2 a given opcode/funct3 actually reads (decode_one()
     // always populates both bit fields regardless of opcode).
     static void reg_usage(uint8_t opcode, uint8_t funct3, bool& uses_rs1, bool& uses_rs2);
-    // LAUNCH (0x5B), shared by read() and read_m(): runs the grid, adds the
-    // device cycles, halts if the GPU faulted or timed out.
-    void run_launch(uint8_t funct3, reg_t entry, reg_t dims, reg_t launch_pc);
+    // LAUNCH / LAUNCH.R (0x5B), shared by read() and read_m(): runs the
+    // launch, adds the device cycles, halts if the GPU faulted or timed out.
+    void run_launch(uint8_t funct3, reg_t entry, reg_t rs2_val, reg_t launch_pc);
     // SYSTEM (0x73), shared by read() and read_m(): is_counter_read() says
     // whether it is rdcycle/rdcycleh (decode uses it for the rd write);
     // run_system() returns the counter half, or prints the error for anything
@@ -213,9 +213,10 @@ public:
     // writing mcycle) -- e.g. to test a program's 64-bit counter read across
     // the 2^32 wrap without running 4 billion cycles first.
     void set_cycle_count(uint64_t c) { cycle_count = c; }
-    // Custom-2: host-side grid launch -- .insn r 0x5B, 0, 0, x0, rs1, rs2
-    // rs1 = kernel entry, rs2 = (num_blocks << 16) | threads_per_block,
-    // a0 (x10) = kernel argument (read implicitly). See docs/CUDA/grid_launch_plan.md 4.1.
+    // Custom-2: host-side launch -- .insn r 0x5B, funct3, 0, x0, rs1, rs2
+    // rs1 = kernel entry, a0 (x10) = kernel argument (read implicitly), and
+    //   funct3 0 LAUNCH:   rs2 = (num_blocks << 16) | threads_per_block (docs/CUDA/grid_launch_plan.md 4.1)
+    //   funct3 1 LAUNCH.R: rs2 = N Work items, split by the GPU (docs/CUDA/work_launch_plan.md 4.1)
     static constexpr uint8_t OPCODE_LAUNCH = 0x5B;
     // SYSTEM: only the two cycle counter reads (Zicntr) are supported --
     //   rdcycle  rd   csrrs rd, cycle  (0xC00), x0   rd = low 32 bits of cycle_count

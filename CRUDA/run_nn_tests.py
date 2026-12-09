@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 import numpy as np
 
@@ -152,15 +153,57 @@ def build(case_dir, test_c, kernels, opt, cflags):
     return binf, syms
 
 
-def simulate(binf, budget, dump_base, dump_size, dump_path, mode, width, start_cycle=0):
-    cmd = [RUN_TEST, binf, str(budget), f"{dump_base:x}", f"{dump_size:x}", dump_path]
+def run_echo(cmd, echo):
+    """run(), but also calls echo(line) for every line the program prints
+    (docs/design/console.md) as soon as the emulator prints it. Returns
+    (stdout, stderr)."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    err = []
+    reader = threading.Thread(target=lambda: err.append(p.stderr.read()))
+    reader.start()
+    out = []
+    inside = False
+    blanks = 0          # blank lines held back: the last one is run_test's, not the program's
+    for line in p.stdout:
+        out.append(line)
+        if line == "--- Program Output ---\n" and not inside:
+            inside = True
+        elif line == "--- Final State ---\n" and inside:
+            inside = False
+        elif inside and line == "\n":
+            blanks += 1
+        elif inside:
+            for _ in range(blanks):
+                echo("")
+            blanks = 0
+            echo(line.rstrip("\n"))
+    p.wait()
+    reader.join()
+    stdout, stderr = "".join(out), err[0]
+    if p.returncode != 0:
+        raise RuntimeError(f"command failed: {' '.join(cmd)}\n{stdout}\n{stderr}")
+    return stdout, stderr
+
+
+def simulate(binf, budget, dump_base, dump_size, dump_path, mode, width, start_cycle=0,
+             echo=None, emulator=RUN_TEST):
+    """Runs prog.bin on run_test. Returns (a0, cycles, dumped bytes, stderr, the
+    text the program printed). echo: if given, called with each printed line
+    while the program runs (see run_echo). emulator: another run_test build,
+    e.g. a GPU config build 32I/build/cfg/run_test_<S>_<W>."""
+    cmd = [emulator, binf, str(budget), f"{dump_base:x}", f"{dump_size:x}", dump_path]
     if mode == "superscalar" or start_cycle:
         cmd += [mode, str(width)]
     if start_cycle:
         cmd += [str(start_cycle)]     # cycle counter's start value
-    r = run(cmd)
-    a0 = int(re.findall(r"x10:\s*0x([0-9a-fA-F]+)", r.stdout)[-1], 16)
-    cycles = int(re.findall(r"Cycles:\s*(\d+)", r.stdout)[-1])
+    if echo is None:
+        r = run(cmd)
+        stdout, stderr = r.stdout, r.stderr
+    else:
+        stdout, stderr = run_echo(cmd, echo)
+    a0 = int(re.findall(r"x10:\s*0x([0-9a-fA-F]+)", stdout)[-1], 16)
+    output = program_output(stdout)
+    cycles = int(re.findall(r"Cycles:\s*(\d+)", stdout)[-1])
     words = []
     with open(dump_path) as f:
         for line in f:
@@ -170,7 +213,17 @@ def simulate(binf, budget, dump_base, dump_size, dump_path, mode, width, start_c
     data = bytearray()
     for w in words:
         data += w.to_bytes(4, "little")
-    return a0, cycles, bytes(data[:dump_size]), r.stderr
+    return a0, cycles, bytes(data[:dump_size]), stderr, output
+
+
+def program_output(stdout):
+    """The text the program printed (nn_print / nn_printf, docs/design/console.md):
+    run_test prints it between its "--- Program Output ---" and "--- Final State ---"
+    lines. None if the marker is missing."""
+    parts = stdout.split("--- Program Output ---\n", 1)
+    if len(parts) != 2:
+        return None
+    return parts[1].rsplit("\n--- Final State ---", 1)[0]
 
 
 # ---------------------------------------------------------------------
@@ -327,7 +380,6 @@ def lut8_cases(large):
     add("constant table", 20, 40, table="const77")
     add("views", 20, 40, x_t0=1, x_extra=2, y_t0=2, y_extra=0)   # ldt_x 6, ldt_y 5
     add("in place", 20, 40, inplace=True)
-    add("launch splitting", 30, 33, cflags=["-DNN_MAX_OUTPUTS_PER_LAUNCH=300"])
     add("invalid: rows = 0", 0, 16, ret=-1)
     add("invalid: cols = 0", 16, 0, ret=-1)
     add("invalid: table NULL", 16, 16, table="null", ret=-1)
@@ -336,8 +388,8 @@ def lut8_cases(large):
     if large:
         add("large 256x4096", 256, 4096, scalar_only=True)
         add("large 1000x1000", 1000, 1000, scalar_only=True)
-        # 8,396,800 elements: more than one launch can hold (65,535 x 128 = 8,388,480)
-        add("large, needs 2 launches", 2048, 4100, scalar_only=True)
+        # 8,396,800 elements: more blocks than the old 16-bit block count held (65,535 x 128)
+        add("large, past the old 16-bit block count", 2048, 4100, scalar_only=True)
     return c
 
 
@@ -434,7 +486,6 @@ def eltwise_cases(large):
         add("in place, Y == A", 20, 40, inplace="A")
         add("in place, Y == B", 20, 40, inplace="B")
         add("A == B", 20, 40, same=True)
-        add("launch splitting", 30, 33, cflags=["-DNN_MAX_OUTPUTS_PER_LAUNCH=300"])
         add("invalid: rows = 0", 0, 16, ret=-1)
         add("invalid: cols = 0", 16, 0, ret=-1)
         add("invalid: B NULL", 16, 16, b_null=True, ret=-1)
@@ -451,8 +502,8 @@ def eltwise_cases(large):
         if large:
             add("large 256x4096", 256, 4096, scalar_only=True)
             if op == "add":
-                # 8,396,800 elements: more than one launch can hold
-                add("large, needs 2 launches", 2048, 4100, scalar_only=True)
+                # 8,396,800 elements: more blocks than the old 16-bit block count held
+                add("large, past the old 16-bit block count", 2048, 4100, scalar_only=True)
     return c
 
 
@@ -569,7 +620,6 @@ def softmax_cases(large):
     add("largest sums", 2, 4000, table="max")
     add("views", 20, 40, x_t0=1, x_extra=2, y_t0=2, y_extra=0)   # ldt_x 6, ldt_y 5
     add("in place", 20, 40, inplace=True)
-    add("launch splitting", 45, 10, cflags=["-DNN_MAX_ROWS_PER_LAUNCH=10"])
     add("invalid: rows = 0", 0, 16, ret=-1)
     add("invalid: cols = 0", 16, 0, ret=-1)
     add("invalid: cols = 65536", 1, 65536, ret=-1)
@@ -580,9 +630,9 @@ def softmax_cases(large):
     if large:
         add("large 1024x128", 1024, 128, scalar_only=True)
         add("large 2048x1000", 2048, 1000, scalar_only=True)
-        # more rows than one launch holds (65,535 x 32 = 2,097,120); in place
+        # more rows than the old 16-bit block count held (65,535 x 32); in place
         # because two tensors this size wouldn't fit in RAM
-        add("large, needs 2 launches", 2097200, 1, inplace=True, scalar_only=True)
+        add("large, past the old 16-bit block count", 2097200, 1, inplace=True, scalar_only=True)
     return c
 
 
@@ -684,7 +734,6 @@ def layernorm_cases(large):
     add("shift 31", 20, 40, shift=31)
     add("views", 20, 40, x_t0=1, x_extra=2, y_t0=2, y_extra=0)   # ldt_x 6, ldt_y 5
     add("in place", 20, 40, inplace=True)
-    add("launch splitting", 45, 10, cflags=["-DNN_MAX_ROWS_PER_LAUNCH=10"])
     add("invalid: rows = 0", 0, 16, ret=-1)
     add("invalid: cols = 0", 16, 0, ret=-1)
     add("invalid: cols = 32768", 1, 32768, ret=-1)
@@ -696,9 +745,9 @@ def layernorm_cases(large):
     if large:
         add("large 1024x384", 1024, 384, params="model", scalar_only=True)
         add("large 2048x1536", 2048, 1536, params="model", scalar_only=True)
-        # more rows than one launch holds (65,535 x 32 = 2,097,120); in place
+        # more rows than the old 16-bit block count held (65,535 x 32); in place
         # because two tensors this size wouldn't fit in RAM
-        add("large, needs 2 launches", 2097200, 1, inplace=True, scalar_only=True)
+        add("large, past the old 16-bit block count", 2097200, 1, inplace=True, scalar_only=True)
     return c
 
 
@@ -847,6 +896,82 @@ def cycles_generate(case, rng):
 
 
 # ---------------------------------------------------------------------
+# nn_print / nn_printf on their own -- docs/design/console.md. t_print.c
+# prints fixed edge cases, then PRINT_COUNT rows of random values from
+# data.bin. The expected text is the same format strings applied with
+# Python's % operator (with C's length modifiers l / ll removed), so the C
+# formatter is checked against an independent one.
+# ---------------------------------------------------------------------
+
+PRINT_COUNT = 40
+
+
+def c_format(fmt, *args):
+    """C printf format -> Python % formatting: drop the length modifiers."""
+    return re.sub(r"%([-0]*\d*)l{1,2}([diuxX])", r"%\1\2", fmt) % args
+
+
+def print_fixed_text():
+    """What t_print.c's fixed lines print, in order."""
+    I32_MIN, I32_MAX, U32_MAX = -(1 << 31), (1 << 31) - 1, (1 << 32) - 1
+    I64_MIN, U64_MAX = -(1 << 63), (1 << 64) - 1
+    return "".join([
+        "hello, console\n",
+        "",
+        "no conversions\n",
+        c_format("%d %d %d %d %d %i\n", 0, 1, -1, I32_MAX, I32_MIN, -7),
+        c_format("%u %u %x %x %X\n", 0, U32_MAX, 0, 0xdeadbeef, 0xdeadbeef),
+        c_format("[%5d] [%-5d] [%05d] [%5d] [%05d] [%-05d]\n", 42, 42, 42, -42, -42, -42),
+        c_format("[%3d] [%08x] [%2x] [%1d]\n", 123456, 0xbeef, 0xabcdef, 0),
+        c_format("[%s] [%8s] [%-8s] [%s]\n", "abc", "abc", "abc", ""),
+        c_format("[%c%c%c] 100%%\n", "x", "y", "z"),
+        c_format("%lld %lld %lld %llu %llu\n", 0, -1, I64_MIN, U64_MAX, 1 << 32),
+        c_format("[%20llu] [%-20lld] [%020lld] [%llx]\n", 1234567890123, -1234567890123,
+                 -1234567890123, 0xfedcba9876543210),
+        c_format("%ld %lu %lx\n", -5, 5, 255),
+    ])
+
+
+def print_cases(large):
+    return [dict(name=f"fixed edge cases + {PRINT_COUNT} random rows")]
+
+
+def random_ints(rng, n, bits, signed):
+    """n values of every magnitude: a random bit length, then a random value
+    of that length, plus the extremes."""
+    lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+    vals = [lo, hi, 0]
+    while len(vals) < n:
+        k = int(rng.integers(1, bits + 1))
+        v = (1 << (k - 1)) | (int.from_bytes(rng.bytes(8), "little") & ((1 << (k - 1)) - 1))
+        if signed:
+            v = v >> 1 if k == bits else v          # keep it inside the signed range
+            v = -v if rng.integers(0, 2) else v
+        vals.append(v)
+    return vals
+
+
+def print_generate(case, rng):
+    n = PRINT_COUNT
+    s32 = random_ints(rng, n, 32, True)
+    u32 = random_ints(rng, n, 32, False)
+    s64 = random_ints(rng, n, 64, True)
+    u64 = random_ints(rng, n, 64, False)
+    d = Data()
+    d.define("PRINT_COUNT", f"{n}u")
+    for name, vals, size, signed in (("S32", s32, 4, True), ("U32", u32, 4, False),
+                                     ("S64", s64, 8, True), ("U64", u64, 8, False)):
+        off = d.add(b"".join(v.to_bytes(size, "little", signed=signed) for v in vals))
+        d.define(f"{name}_OFF", off)
+    guard = bytes([POISON]) * GUARD_BYTES
+    out_off = d.add(guard)                  # nothing written; the guard must stay intact
+    case["output"] = print_fixed_text() + "".join(
+        c_format("%u: %d %u %x %lld %llu [%12d] [%-12lld]\n",
+                 i, s32[i], u32[i], u32[i], s64[i], u64[i], s32[i], s64[i]) for i in range(n))
+    return d, out_off, guard, 0, 2_000_000, dict(flat=0)
+
+
+# ---------------------------------------------------------------------
 
 LEGOS = {
     "cycles": dict(cases=cycles_cases, generate=cycles_generate,
@@ -859,6 +984,9 @@ LEGOS = {
     "gemm_bt": dict(cases=gemm_bt_cases, generate=gemm_generate,
                     test_c=os.path.join(TESTS, "t_gemm.c"),
                     kernels=[(os.path.join(KERNELS, "gemm.c"), None)]),
+    "print": dict(cases=print_cases, generate=print_generate,
+                  test_c=os.path.join(TESTS, "t_print.c"),
+                  kernels=[(os.path.join(KERNELS, "print.c"), None)]),
     "lut8": dict(cases=lut8_cases, generate=lut8_generate,
                  test_c=os.path.join(TESTS, "t_lut8.c"),
                  kernels=[(os.path.join(KERNELS, "lut8.c"), "O0")]),
@@ -872,6 +1000,19 @@ LEGOS = {
                       test_c=os.path.join(TESTS, "t_layernorm.c"),
                       kernels=[(os.path.join(KERNELS, "layernorm.c"), "O0")]),
 }
+
+
+def output_mismatch(want, got):
+    """One line describing where the printed text first differs."""
+    if got is None:
+        return "no program output section in run_test's stdout"
+    w, g = want.split("\n"), got.split("\n")
+    for i in range(max(len(w), len(g))):
+        a = w[i] if i < len(w) else "<missing>"
+        b = g[i] if i < len(g) else "<missing>"
+        if a != b:
+            return f"printed text differs at line {i + 1}: expected {a!r}, got {b!r}"
+    return "printed text differs"
 
 
 def run_lego(lego, large, seed, opt):
@@ -893,8 +1034,8 @@ def run_lego(lego, large, seed, opt):
             tag = "scalar" if mode == "scalar" else f"w{width}"
             dump_path = os.path.join(case_dir, f"dump_{tag}.txt")
             start = case.get("start_cycle", 0)
-            a0, cycles, actual, stderr = simulate(binf, budget, dump_base, len(expected),
-                                                  dump_path, mode, width, start)
+            a0, cycles, actual, stderr, output = simulate(binf, budget, dump_base, len(expected),
+                                                          dump_path, mode, width, start)
             cycles -= start
             problems = []
             if cycles >= budget:
@@ -903,6 +1044,8 @@ def run_lego(lego, large, seed, opt):
                 problems.append(f"returned {a0 - (1 << 32) if a0 >= 1 << 31 else a0}, expected {ret}")
             if stderr.strip():
                 problems.append("stderr: " + stderr.strip().splitlines()[0])
+            if "output" in case and output != case["output"]:
+                problems.append(output_mismatch(case["output"], output))
             if actual != expected:
                 bad = [i for i in range(len(expected)) if i >= len(actual) or actual[i] != expected[i]]
                 i = bad[0]

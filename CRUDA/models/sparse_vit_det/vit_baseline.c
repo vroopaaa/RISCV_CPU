@@ -21,7 +21,7 @@
 //
 // Tensors are plain row-major int8 arrays. Compiled -O2.
 #include <stdint.h>
-#include "nn.h"          // nn_cycles() only
+#include "nn.h"          // nn_cycles() and nn_printf() only
 #include "vit.h"
 
 // The input and the weights, row-major (make_input.py).
@@ -242,45 +242,64 @@ static void add(const int8_t* A, uint32_t up, const int8_t* B, int8_t* Y, uint32
         Y[i] = sat8(rshift(A[i] * (1 << up) + B[i], shift));
 }
 
-int main(void) {
-    uint64_t t0 = nn_cycles();
-    layernorm(X, XN, VIT_ROWS, VIT_DIM);
-    uint64_t t1 = nn_cycles();
-    matmul(XN, Wqkv, QKV, VIT_ROWS, VIT_DIM, VIT_QKV, VIT_QKV_SHIFT);
-    uint64_t t2 = nn_cycles();
-    attention_scores(QKV, S, VIT_SCORE_SHIFT);
-    uint64_t t3 = nn_cycles();
-    softmax(S, P, VIT_S_ROWS, VIT_BATCH, exp_table);
-    uint64_t t4 = nn_cycles();
-    weighted_values(P, QKV, O, VIT_PV_SHIFT);
-    uint64_t t5 = nn_cycles();
-    matmul(O, Wo, A, VIT_ROWS, VIT_DIM, VIT_DIM, VIT_PROJ_SHIFT);
-    uint64_t t6 = nn_cycles();
-    add(X, 0, A, X1, VIT_ROWS * VIT_DIM, VIT_RES_SHIFT);
-    uint64_t t7 = nn_cycles();
-    layernorm(X1, XN2, VIT_ROWS, VIT_DIM);
-    uint64_t t8 = nn_cycles();
-    matmul(XN2, W1, H, VIT_ROWS, VIT_DIM, VIT_HIDDEN, VIT_FC1_SHIFT);
-    uint64_t t9 = nn_cycles();
-    lookup(H, G, VIT_ROWS * VIT_HIDDEN, gelu_table);
-    uint64_t t10 = nn_cycles();
-    matmul(G, W2, F, VIT_ROWS, VIT_HIDDEN, VIT_DIM, VIT_FC2_SHIFT);
-    uint64_t t11 = nn_cycles();
-    add(X1, VIT_RES2_X1_UP, F, vit_out, VIT_ROWS * VIT_DIM, VIT_RES2_SHIFT);
-    uint64_t t12 = nn_cycles();
+// Progress on the console (nn_printf, CRUDA/docs/design/console.md): one
+// line per finished step. end() takes the step's cycles before printing, so
+// the printing isn't counted; vit_cycles is the sum of the steps.
+static uint64_t t_start;
+static unsigned steps_done;
 
-    vit_cycles_layernorm1 = t1 - t0;
-    vit_cycles_qkv       = t2 - t1;
-    vit_cycles_scores    = t3 - t2;
-    vit_cycles_softmax   = t4 - t3;
-    vit_cycles_pv        = t5 - t4;
-    vit_cycles_proj      = t6 - t5;
-    vit_cycles_residual1 = t7 - t6;
-    vit_cycles_layernorm2 = t8 - t7;
-    vit_cycles_fc1       = t9 - t8;
-    vit_cycles_gelu      = t10 - t9;
-    vit_cycles_fc2       = t11 - t10;
-    vit_cycles_residual2 = t12 - t11;
-    vit_cycles           = t12 - t0;
+static void begin(void) {
+    t_start = nn_cycles();
+}
+
+static uint64_t end(const char* name) {
+    uint64_t c = nn_cycles() - t_start;
+    vit_cycles += c;
+    steps_done++;
+    nn_printf("step %2u  %-11s %10llu cycles\n", steps_done, name, c);
+    return c;
+}
+
+int main(void) {
+    nn_printf("vit_baseline.c: host CPU only, %u batch(es), %u x %u input\n",
+              VIT_NUM_BATCHES, VIT_ROWS, VIT_DIM);
+    begin();
+    layernorm(X, XN, VIT_ROWS, VIT_DIM);
+    vit_cycles_layernorm1 = end("layernorm1");
+    begin();
+    matmul(XN, Wqkv, QKV, VIT_ROWS, VIT_DIM, VIT_QKV, VIT_QKV_SHIFT);
+    vit_cycles_qkv = end("qkv");
+    begin();
+    attention_scores(QKV, S, VIT_SCORE_SHIFT);
+    vit_cycles_scores = end("scores");
+    begin();
+    softmax(S, P, VIT_S_ROWS, VIT_BATCH, exp_table);
+    vit_cycles_softmax = end("softmax");
+    begin();
+    weighted_values(P, QKV, O, VIT_PV_SHIFT);
+    vit_cycles_pv = end("pv");
+    begin();
+    matmul(O, Wo, A, VIT_ROWS, VIT_DIM, VIT_DIM, VIT_PROJ_SHIFT);
+    vit_cycles_proj = end("proj");
+    begin();
+    add(X, 0, A, X1, VIT_ROWS * VIT_DIM, VIT_RES_SHIFT);
+    vit_cycles_residual1 = end("residual1");
+    begin();
+    layernorm(X1, XN2, VIT_ROWS, VIT_DIM);
+    vit_cycles_layernorm2 = end("layernorm2");
+    begin();
+    matmul(XN2, W1, H, VIT_ROWS, VIT_DIM, VIT_HIDDEN, VIT_FC1_SHIFT);
+    vit_cycles_fc1 = end("fc1");
+    begin();
+    lookup(H, G, VIT_ROWS * VIT_HIDDEN, gelu_table);
+    vit_cycles_gelu = end("gelu");
+    begin();
+    matmul(G, W2, F, VIT_ROWS, VIT_HIDDEN, VIT_DIM, VIT_FC2_SHIFT);
+    vit_cycles_fc2 = end("fc2");
+    begin();
+    add(X1, VIT_RES2_X1_UP, F, vit_out, VIT_ROWS * VIT_DIM, VIT_RES2_SHIFT);
+    vit_cycles_residual2 = end("residual2");
+
+    nn_printf("done: %llu cycles in the model\n", vit_cycles);
     return 0;
 }

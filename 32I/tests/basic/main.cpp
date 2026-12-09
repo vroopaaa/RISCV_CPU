@@ -73,6 +73,13 @@ int main(int argc, char* argv[]) {
 
     if (superscalar) {
         std::cout << "Superscalar issue width: " << cpu.issue_width() << std::endl;
+    }
+
+    // Whatever the program prints through the console address
+    // (Memory::CONSOLE_ADDR) appears from here to "--- Final State ---".
+    std::cout << "\n--- Program Output ---" << std::endl;
+
+    if (superscalar) {
         for (long long i = 0; i < num_cycles; i++) {
             cpu.fetch_n();
             cpu.decode_all();

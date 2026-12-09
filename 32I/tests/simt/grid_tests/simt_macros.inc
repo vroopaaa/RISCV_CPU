@@ -33,6 +33,12 @@
 .macro SIMT_HW_TID rd           # unique physical thread id: (sm*W + warp_slot)*T + lane
     .insn r 0x2B, 7, 3, \rd, zero, zero
 .endm
+.macro SIMT_ITEM_IDX rd         # this lane's Work item: item_base + threadIdx
+    .insn r 0x2B, 7, 4, \rd, zero, zero
+.endm
+.macro SIMT_ITEM_COUNT rd       # N, the launch's number of items
+    .insn r 0x2B, 7, 5, \rd, zero, zero
+.endm
 
 # Not an instruction of its own: rd = threadIdx, from the packed TID (2 instructions + TID).
 .macro SIMT_THREAD_IDX rd
@@ -47,4 +53,12 @@
 # and the kernel argument is read implicitly from a0.
 .macro SIMT_LAUNCH entry, dims
     .insn r 0x5B, 0, 0, zero, \entry, \dims
+.endm
+
+# custom-2 (0x5B) funct3 1: LAUNCH.R -- run kernel `entry` as Work over n items
+# (item i = 0..n-1, one lane each) and resume at pc+4 once all are done. The
+# GPU splits the items into blocks and SMs itself; n = 0 runs nothing. The
+# kernel argument is read implicitly from a0.
+.macro SIMT_RUN entry, n
+    .insn r 0x5B, 1, 0, zero, \entry, \n
 .endm

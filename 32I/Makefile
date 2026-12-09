@@ -82,11 +82,11 @@ TEST_TARGET = $(BUILD_DIR)/run_test
 # Linked directly against CPU.cpp/memory.cpp/NPU.cpp (+ SIMT.cpp/GridLauncher.cpp:
 # CPU.cpp's LAUNCH opcode calls into the GPU) -- NOT src/main.cpp,
 # since that already has its own main() and would clash with tests/basic/main.cpp
-$(TEST_TARGET): $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(INC_DIR)/NPU.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h | $(BUILD_DIR)
+$(TEST_TARGET): $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(SRC_DIR)/Workforce.cpp $(INC_DIR)/NPU.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h $(INC_DIR)/Workforce.h | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $(filter %.cpp,$^)
 	@echo "Test harness built! Run with: ./$(TEST_TARGET)"
 
-$(BUILD_DIR)/run_test_t%: $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(INC_DIR)/NPU.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h | $(BUILD_DIR)
+$(BUILD_DIR)/run_test_t%: $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(SRC_DIR)/Workforce.cpp $(INC_DIR)/NPU.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h $(INC_DIR)/Workforce.h | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -DNPU_MAX_DIM=$* -o $@ $(filter %.cpp,$^)
 	@echo "Tile-$* test harness built! Run with: ./$@"
 
@@ -99,8 +99,8 @@ run-test: $(TEST_DIR)/test.bin $(TEST_TARGET)
 # SIMT.cpp calls CPU::decode_one/alu_exec/branch_taken (friend access, see
 # CPU.h), and Memory pulls in NPU -- so every SIMT test links the same four
 # .cpp files as the main scalar test harness above, plus SIMT.cpp itself.
-SIMT_SRCS = $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp
-SIMT_DEPS = $(SIMT_SRCS) $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/NPU.h
+SIMT_SRCS = $(SRC_DIR)/SIMT.cpp $(SRC_DIR)/GridLauncher.cpp $(SRC_DIR)/Workforce.cpp $(SRC_DIR)/CPU.cpp $(SRC_DIR)/memory.cpp $(SRC_DIR)/NPU.cpp $(SRC_DIR)/NPU_print.cpp
+SIMT_DEPS = $(SIMT_SRCS) $(INC_DIR)/SIMT.h $(INC_DIR)/GridLauncher.h $(INC_DIR)/Workforce.h $(INC_DIR)/CPU.h $(INC_DIR)/memory.h $(INC_DIR)/NPU.h
 
 SIMT_REGFILE_TEST = $(BUILD_DIR)/simt_regfile_test
 
@@ -109,6 +109,16 @@ $(SIMT_REGFILE_TEST): tests/simt/regfile_test.cpp $(SIMT_DEPS) | $(BUILD_DIR)
 
 run-simt-regfile-test: $(SIMT_REGFILE_TEST)
 	./$(SIMT_REGFILE_TEST)
+
+# Workforce unit test: how a Work launch's N items are split into blocks.
+# Workforce is pure arithmetic (no Memory, no SIMTCore), so it links alone.
+WORKFORCE_TEST = $(BUILD_DIR)/workforce_test
+
+$(WORKFORCE_TEST): tests/simt/workforce_test.cpp $(SRC_DIR)/Workforce.cpp $(INC_DIR)/Workforce.h | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ tests/simt/workforce_test.cpp $(SRC_DIR)/Workforce.cpp
+
+run-workforce-test: $(WORKFORCE_TEST)
+	./$(WORKFORCE_TEST)
 
 # Execution-engine tests: real C kernels (tests/simt/c_tests/*.c) using the
 # .insn-wrapped macros in tests/simt/simt_isa.h, cross-compiled by the
@@ -134,12 +144,31 @@ $(GRID_HARNESS): tests/simt/grid_harness.cpp tests/basic/loader.cpp $(SIMT_DEPS)
 run-grid-tests: $(GRID_HARNESS) $(TEST_TARGET)
 	python3 tests/simt/run_grid_tests.py
 
-run-simt-tests: run-simt-regfile-test run-simt-exec-tests run-grid-tests
+run-simt-tests: run-simt-regfile-test run-workforce-test run-simt-exec-tests run-grid-tests
 
 # Cycle counter (rdcycle/rdcycleh) tests: assembly programs in
 # tests/cycle/programs/ run on build/run_test, scalar and superscalar.
 run-cycle-tests: $(TEST_TARGET)
 	python3 tests/cycle/run_cycle_tests.py
 
+# ==========================================
+# GPU config builds (config independence, docs/CUDA/work_launch_plan.md 7)
+# ==========================================
+# build/cfg/run_test_<S>_<W>: run_test with S SMs and W warps per SM, set via
+# -DGPU_NUM_SMS / -DSIMT_WARPS_RESIDENT. run-config-tests runs the SAME .bin
+# on every one of them (tests/simt/run_config_tests.py).
+CONFIGS = 1_2 1_4 1_8 2_2 2_4 2_8 4_2 4_4 4_8 8_2 8_4 8_8
+CONFIG_TARGETS = $(addprefix $(BUILD_DIR)/cfg/run_test_,$(CONFIGS))
+
+$(BUILD_DIR)/cfg/run_test_%: $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SIMT_DEPS) | $(BUILD_DIR)
+	@mkdir -p $(BUILD_DIR)/cfg
+	$(CXX) $(CXXFLAGS) -DGPU_NUM_SMS=$(word 1,$(subst _, ,$*)) -DSIMT_WARPS_RESIDENT=$(word 2,$(subst _, ,$*)) \
+	  -o $@ $(TEST_DIR)/main.cpp $(TEST_DIR)/loader.cpp $(SIMT_SRCS)
+
+config-builds: $(CONFIG_TARGETS)
+
+run-config-tests: $(CONFIG_TARGETS)
+	python3 tests/simt/run_config_tests.py
+
 # Phony targets aren't actual files
-.PHONY: all clean test run-test run-simt-regfile-test run-grid-tests run-simt-exec-tests run-simt-tests run-cycle-tests
+.PHONY: all clean test run-test run-simt-regfile-test run-workforce-test run-grid-tests run-simt-exec-tests run-simt-tests run-cycle-tests config-builds run-config-tests

@@ -8,6 +8,12 @@ static inline bool is_npu_address(uint32_t address) {
     return address >= NPU::NPU_BASE && address < NPU::NPU_BASE + NPU::NPU_WINDOW_SIZE;
 }
 
+// Prints one console character (see Memory::CONSOLE_ADDR).
+static void console_put(uint8_t c) {
+    std::cout.put(static_cast<char>(c));
+    if (c == '\n') std::cout.flush();
+}
+
 // Constructor: Initializes the memory array with zeros
 Memory::Memory(size_t size) {
     mem_array.resize(size, 0);
@@ -28,6 +34,7 @@ bool Memory::check_bounds(uint32_t address, uint32_t size) {
 // ==========================================
 
 uint8_t Memory::read_byte(uint32_t address) {
+    if (address == CONSOLE_ADDR) return 0;
     if (is_npu_address(address)) {
         std::cerr << "[Memory Error] NPU registers require word-aligned access\n";
         return 0;
@@ -37,6 +44,7 @@ uint8_t Memory::read_byte(uint32_t address) {
 }
 
 uint16_t Memory::read_halfword(uint32_t address) {
+    if (address == CONSOLE_ADDR) return 0;
     if (is_npu_address(address)) {
         std::cerr << "[Memory Error] NPU registers require word-aligned access\n";
         return 0;
@@ -48,6 +56,7 @@ uint16_t Memory::read_halfword(uint32_t address) {
 }
 
 uint32_t Memory::read_word(uint32_t address) {
+    if (address == CONSOLE_ADDR) return 0;
     if (is_npu_address(address)) return npu.read(address);
     if (!check_bounds(address, 4)) return 0;
     uint32_t byte0 = mem_array[address];
@@ -68,6 +77,7 @@ void Memory::read_block(uint32_t addr, uint8_t* dest, size_t num_bytes) {
 // ==========================================
 
 void Memory::write_byte(uint32_t address, uint8_t data) {
+    if (address == CONSOLE_ADDR) { console_put(data); return; }
     if (is_npu_address(address)) {
         std::cerr << "[Memory Error] NPU registers require word-aligned access\n";
         return;
@@ -77,6 +87,7 @@ void Memory::write_byte(uint32_t address, uint8_t data) {
 }
 
 void Memory::write_halfword(uint32_t address, uint16_t data) {
+    if (address == CONSOLE_ADDR) { console_put(data & 0xFF); return; }
     if (is_npu_address(address)) {
         std::cerr << "[Memory Error] NPU registers require word-aligned access\n";
         return;
@@ -87,6 +98,7 @@ void Memory::write_halfword(uint32_t address, uint16_t data) {
 }
 
 void Memory::write_word(uint32_t address, uint32_t data) {
+    if (address == CONSOLE_ADDR) { console_put(data & 0xFF); return; }
     if (is_npu_address(address)) { npu.write(address, data); return; }
     if (!check_bounds(address, 4)) return;
     mem_array[address]     = data & 0xFF;
