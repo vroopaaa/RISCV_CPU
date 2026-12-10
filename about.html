@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What is RSVP? The project in plain words</title>
+<meta name="description" content="What RSVP is, why a small processor needs a matrix unit and a GPU beside it, what an emulator is, and what the project achieves. No background needed.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+<script src="assets/about.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="index.html">Home</a></li>
+    <li><a href="about.html" aria-current="page">About</a></li>
+    <li><a href="architecture.html">Architecture</a></li>
+    <li><a href="code/index.html">Code</a></li>
+    <li><a href="cruda.html">CRUDA</a></li>
+    <li><a href="demo.html">Demo</a></li>
+    <li><a href="timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<h1>What is this project?</h1>
+<p class="lead">RSVP is a small computer designed to run neural networks, built entirely in software. It has an ordinary processor and two helpers that do the heavy arithmetic.</p>
+
+<section id="problem">
+  <h2>The problem</h2>
+  <p>A neural network is a program that learns from examples, such as one that finds the people and cars in a photo. Inside, it turns the photo into a large grid of numbers, called a <b>matrix</b>, and multiplies it by other matrices again and again.</p>
+  <p>Multiplying matrices is easy but long. Every number in the answer is a sum of hundreds of small multiplications. One layer of the network this project runs needs about 151 million of them.</p>
+  <p>An ordinary processor works through those more or less one at a time. That is fine for a spreadsheet, and far too slow for a camera that has to react.</p>
+</section>
+
+<section id="idea">
+  <h2>The idea</h2>
+  <p>Keep a small, simple processor in charge, and put two specialists next to it:</p>
+  <ul>
+    <li>one that multiplies blocks of numbers in a single operation;</li>
+    <li>one that applies the same small piece of work to many numbers at once.</li>
+  </ul>
+  <p>The processor runs the program and hands each heavy step to whichever helper is good at it.</p>
+</section>
+
+<section id="diagram">
+  <h2>The parts</h2>
+  <p>Select a part to see what it does.</p>
+  <div class="parts">
+    <svg viewBox="0 0 560 356" role="group" aria-label="The four parts of the machine" font-family="Noto Sans, system-ui, sans-serif">
+      <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#13202d"/></marker></defs>
+      <a href="#part-cpu" aria-label="CPU">
+        <rect x="3" y="3" width="203" height="230" rx="8" fill="#1c2c47"/>
+        <text x="24" y="42" fill="#fff" font-size="24" font-weight="700">CPU</text>
+        <text x="24" y="72" fill="#c4d0e0" font-size="17">runs the program</text>
+        <text x="24" y="95" fill="#c4d0e0" font-size="17">and stays in charge</text>
+      </a>
+      <a href="#part-npu" aria-label="NPU, the matrix unit">
+        <rect x="301" y="3" width="256" height="105" rx="8" fill="#3567b0"/>
+        <text x="324" y="39" fill="#fff" font-size="24" font-weight="700">NPU</text>
+        <text x="324" y="66" fill="#dfe9f7" font-size="17">multiplies</text>
+        <text x="324" y="88" fill="#dfe9f7" font-size="17">matrices</text>
+        <path fill="#8fb1e0" d="M482 24h14v14h-14zM500 24h14v14h-14zM518 24h14v14h-14zM482 42h14v14h-14zM500 42h14v14h-14zM518 42h14v14h-14zM482 60h14v14h-14zM500 60h14v14h-14zM518 60h14v14h-14z"/>
+      </a>
+      <a href="#part-gpu" aria-label="GPU">
+        <rect x="301" y="126" width="256" height="107" rx="8" fill="#1f7f73"/>
+        <text x="324" y="162" fill="#fff" font-size="24" font-weight="700">GPU</text>
+        <text x="324" y="190" fill="#d3efea" font-size="17">one instruction,</text>
+        <text x="324" y="212" fill="#d3efea" font-size="17">many values</text>
+        <path fill="#86cfc4" d="M476 147h7v38h-7zM487 147h7v38h-7zM498 147h7v38h-7zM509 147h7v38h-7zM520 147h7v38h-7zM531 147h7v38h-7z"/>
+      </a>
+      <g stroke="#13202d" stroke-width="2.5" fill="none">
+        <path d="M207 54H297" marker-end="url(#tip)"/><path d="M207 179H297" marker-end="url(#tip)"/>
+        <path d="M104 239V287" marker-end="url(#tip)" marker-start="url(#tip)"/><path d="M430 239V287" marker-end="url(#tip)" marker-start="url(#tip)"/>
+      </g>
+      <a href="#part-memory" aria-label="Memory">
+        <rect x="3" y="293" width="554" height="60" rx="8" fill="#f1f4f8" stroke="#9fb0c3"/>
+        <text x="24" y="331" fill="#13202d" font-size="20" font-weight="700">Memory</text>
+        <text x="536" y="330" fill="#526273" font-size="17" text-anchor="end">shared by all three</text>
+      </a>
+    </svg>
+    <div aria-live="polite">
+      <div class="part-text" id="part-cpu"><h3>CPU: the processor</h3>
+        <p>It runs the main program. Loops, decisions and bookkeeping happen here, and it tells the two helpers what to do and when.</p>
+        <p>It understands RISC-V, a public list of basic commands that anyone may build a processor for. Programs are written in ordinary C.</p></div>
+      <div class="part-text" id="part-npu"><h3>NPU: the matrix unit</h3>
+        <p>NPU stands for neural processing unit. It takes two blocks of 16×16 numbers and multiplies them as one operation.</p>
+        <p>Larger matrices are cut into blocks of that size, multiplied block by block, and added up.</p></div>
+      <div class="part-text" id="part-gpu"><h3>GPU: the many-at-once unit</h3>
+        <p>GPU stands for graphics processing unit, because drawing pictures was its first job. Each instruction it runs is applied to up to 32 values at the same time, in each of its four cores.</p>
+        <p>In a neural network it does everything that isn’t a matrix multiply, such as adding two lists of numbers or scaling each row.</p></div>
+      <div class="part-text" id="part-memory"><h3>Memory</h3>
+        <p>All three parts read and write the same 64 MB. A result stays where it was written, and the next part is simply told where to find it.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="emulator">
+  <h2>Why “emulator”?</h2>
+  <p>There is no RSVP chip. RSVP is a C++ program that reads the same instructions the chip would, does what each one says, and counts clock cycles as it goes. A clock cycle is one tick of the processor, the basic unit of time here.</p>
+  <p>Building a chip takes months and a lot of money, while an emulator is quick to change. You can add an instruction, run part of a real neural network on it, check that every number comes out right, and see whether it helped.</p>
+  <p>Treat the counts as a guide. The emulator charges one cycle for each NPU instruction and nothing for waiting on memory, and a real chip would pay for both.</p>
+</section>
+
+<section id="result">
+  <h2>Does it work?</h2>
+  <p>Yes. The test is one block of a vision transformer, the kind of network that finds objects in pictures. The same block runs twice: once on the CPU alone, and once with the NPU and the GPU helping.</p>
+  <div class="scroll"><table class="compare">
+    <thead><tr><th>One block of the network</th><th class="num">Clock cycles</th></tr></thead>
+    <tbody>
+      <tr><td>CPU alone</td><td class="num"><span data-fact="vit-base-scalar">3,244,418,578</span></td></tr>
+      <tr><td>CPU with the NPU and GPU</td><td class="num"><span data-fact="vit-cruda-scalar">1,735,945</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="big"><span data-fact="vit-speedup-scalar">1869×</span> fewer cycles</p>
+  <p>The block is full size, but the numbers inside it are random, not learned, so it can’t recognise anything yet. The amount of work is the same either way.</p>
+  <p>Put another way, if the second run took one second, the first would take 31 minutes. The two answers are the same, down to the last bit.</p>
+  <p class="note"><strong>Read it as a best case.</strong> NPU cycles are lower bounds, for the reason above. Roughly half of the second run’s cycles are spent on the NPU.</p>
+</section>
+
+<section id="next">
+  <h2>Where to go next</h2>
+  <nav class="next" aria-label="Next">
+    <a href="demo.html">Run it yourself <span>The emulator, in your browser</span></a>
+    <a href="architecture.html">See the whole machine <span>Everything on one slide</span></a>
+    <a href="code/index.html">Read how it is built <span>Part by part, with the code</span></a>
+  </nav>
+</section>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

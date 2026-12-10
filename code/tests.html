@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How RSVP is tested</title>
+<meta name="description" content="Every RSVP test suite: what it checks, what it compares against, the command that runs it, and the latest result.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="true">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html">Overview</a><a href="cpu.html">CPU</a><a href="superscalar.html">Superscalar</a><a href="npu.html">NPU</a><a href="gpu.html">GPU</a><a href="tests.html" aria-current="page">Tests</a></nav>
+<h1>The tests</h1>
+
+<section id="approach">
+  <p class="lead">An emulator that is slightly wrong is worse than none, because every number it gives looks just as convincing. So each part is compared with something that works out the same answer in a different way.</p>
+  <ul>
+    <li><b>The right answer comes from somewhere else.</b> QEMU works it out, or the same C program on a normal computer, or Python. The one exception is the neural-network block, which is compared with a second program on RSVP that does the same arithmetic without the NPU and GPU.</li>
+    <li><b>Results must match bit for bit.</b> There is no tolerance for small differences.</li>
+    <li><b>Both CPU modes.</b> The programs for the GPU, the NPU’s output stage, the cycle counter and CRUDA run on the scalar CPU and again in superscalar mode at widths 1, 2, 4 and 10. The answers must not change. The official RISC-V tests and the plain C programs run in scalar mode only.</li>
+    <li><b>Failures are tested too.</b> Broken kernels and bad parameters must give the right error, and writing one byte past the end of a result is caught.</li>
+  </ul>
+</section>
+
+<section id="suites">
+  <h2>The suites</h2>
+  <p>All of them were run on <time datetime="2026-12-10">10 December 2026</time>, at commit <code>8c548b6</code>.</p>
+  <div class="scroll"><table class="suites">
+    <thead><tr><th>Suite</th><th>What it checks</th><th>Compared with</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td><b>Official RISC-V tests</b></td><td>The instructions of the base set, and multiply and divide, with awkward values</td><td>QEMU, a widely used emulator</td><td><span data-fact="t-arch">47 of 47</span> files pass, <a href="#arch-note">with one fix</a></td></tr>
+      <tr><td><b>C programs</b></td><td>Whole programs, such as Fibonacci and bubble sort</td><td>The same C file run on this computer</td><td>All 4 pass</td></tr>
+      <tr><td><b>Optimisation levels</b></td><td>The same idea with GCC at <code>-O0</code>, <code>-O1</code>, <code>-O2</code> and <code>-O3</code>, which give very different instructions</td><td>The same C file run on this computer</td><td>All pass</td></tr>
+      <tr><td><b>NPU multiply</b></td><td>Random matrices of 16×16, 32×32 and 256×256</td><td>Python</td><td>All <span data-fact="t-npu">65,536</span> numbers of the largest match</td></tr>
+      <tr><td><b>NPU output stage</b></td><td>Rounding, clamping, start values and the swapped load, 23 cases</td><td>Python</td><td>All pass, in 5 CPU modes</td></tr>
+      <tr><td><b>GPU</b></td><td>Launches, lane splitting, identity values, stacks, faults, runaway kernels</td><td>Python</td><td><span data-fact="t-grid">161 of 161</span> pass</td></tr>
+      <tr><td><b>GPU sizes</b></td><td>One program file on 12 differently sized GPUs, with 1 to 8 SMs and 2 to 8 warps each</td><td>Each other, and Python</td><td><span data-fact="t-config">6 of 6</span> pass</td></tr>
+      <tr><td><b>Cycle counter</b></td><td>Programs that read the counter, including past the 32-bit limit</td><td>Counts worked out by hand</td><td><span data-fact="t-cycle">35 of 35</span> pass</td></tr>
+      <tr><td><b>CRUDA legos</b></td><td>Each building block, with random data, odd sizes and bad parameters</td><td>Python</td><td><span data-fact="t-nn">187 of 187</span> pass</td></tr>
+      <tr><td><b>Neural-network block</b></td><td>The full block, with the NPU and GPU</td><td>The same arithmetic in plain C on the CPU alone</td><td>Outputs match in every mode</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note" id="arch-note"><strong>One fix needed.</strong> At this commit the script for the official tests doesn’t build. Its list of source files is missing <code>Workforce.cpp</code>, which was added in that same commit. The result above was measured with this line added to <code>HARNESS_SRCS</code>, next to the one for <code>GridLauncher.cpp</code>:<br><code>os.path.join(PROJECT_ROOT, "src", "Workforce.cpp"),</code><br>The emulator itself was not changed.</p>
+  <p>The unfinished <a href="index.html#vector">vector instructions</a> in <code>32IV/</code> have no tests of their own yet.</p>
+</section>
+
+<section id="run">
+  <h2>Run them yourself</h2>
+  <p>From the top folder of the repository. They need <code>g++</code>, <code>make</code>, Python with NumPy and <code>riscv64-unknown-elf-gcc</code>. The official tests also need <code>qemu-riscv32</code>. Build the emulator first:</p>
+  <pre class="cmd">make -C 32I build/run_test</pre>
+  <div class="scroll"><table>
+    <thead><tr><th>Suite</th><th>Command</th><th class="num">Takes about</th></tr></thead>
+    <tbody>
+      <tr><td>Official RISC-V tests</td><td><code>python3 32I/tests/riscv-arch-test/run_arch_test.py</code><br>Needs <a href="#arch-note">the fix above</a></td><td class="num">10 s</td></tr>
+      <tr><td>C programs</td><td><code>python3 32I/tests/python/run_tests.py</code></td><td class="num">1 s</td></tr>
+      <tr><td>Optimisation levels</td><td><code>python3 32I/tests/python/run_opt_tests.py</code></td><td class="num">2 s</td></tr>
+      <tr><td>NPU multiply</td><td><code>python3 32I/tests/npu/run_npu_tests.py</code></td><td class="num">3 s</td></tr>
+      <tr><td>NPU output stage</td><td><code>python3 32I/tests/npu/run_npu_tests.py --output-stage</code></td><td class="num">1 s</td></tr>
+      <tr><td>GPU</td><td><code>make -C 32I run-simt-tests</code></td><td class="num">50 s</td></tr>
+      <tr><td>GPU sizes</td><td><code>make -C 32I run-config-tests</code></td><td class="num">30 s</td></tr>
+      <tr><td>Cycle counter</td><td><code>make -C 32I run-cycle-tests</code></td><td class="num">1 s</td></tr>
+      <tr><td>CRUDA legos</td><td><code>python3 CRUDA/run_nn_tests.py</code></td><td class="num">40 s</td></tr>
+      <tr><td>Neural-network block</td><td><code>python3 CRUDA/models/sparse_vit_det/run_vit.py</code></td><td class="num">10 min</td></tr>
+    </tbody>
+  </table></div>
+  <p>The last one is slow because it also runs the version without the NPU and GPU, which takes billions of cycles.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="../timeline.html">How it got here <span>The timeline</span></a>
+  <a href="../cruda.html#testing">Test your own lego <span>The CRUDA guide</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

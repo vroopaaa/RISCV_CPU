@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRUDA guide: building neural networks on RSVP</title>
+<meta name="description" content="How to use CRUDA, RSVP's library of neural-network building blocks: setup, a first GPU program, a first network, every block, writing your own kernel, and a full model.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="index.html">Home</a></li>
+    <li><a href="about.html">About</a></li>
+    <li><a href="architecture.html">Architecture</a></li>
+    <li><a href="code/index.html">Code</a></li>
+    <li><a href="cruda.html" aria-current="page">CRUDA</a></li>
+    <li><a href="demo.html">Demo</a></li>
+    <li><a href="timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<h1>Using CRUDA</h1>
+
+<section id="what">
+  <p class="lead">CRUDA is a library of small building blocks for neural networks, called <b>legos</b>. Each one does a single operation, such as a matrix multiply, on the part of RSVP that is best at it. A network is an ordinary C program that calls legos in order.</p>
+  <p>You don’t have to know which part of the machine a lego uses. You do need to be comfortable reading C. The commands are written for Linux and were checked on Ubuntu 24.04.</p>
+</section>
+
+<section id="rules">
+  <h2>Three things to know first</h2>
+  <h3>Numbers are 8-bit</h3>
+  <p>Every lego takes and returns <code>int8_t</code>, whole numbers from -128 to 127. Fractions are handled by agreement: you decide that 32 means 1.0, for example, and keep track of it yourself.</p>
+  <p>Sums are worked out in 32 bits, then shrunk back to 8 by a <code>shift</code> that you choose. A shift of 4 divides by 16. Results are rounded, and clamped to the 8-bit range.</p>
+  <h3>Matrices are stored in tiles</h3>
+  <p>A matrix is cut into blocks of 16×16 numbers, called tiles, and each tile is kept together in memory. A matrix whose size isn’t a multiple of 16 is filled up with zeros. <code>nn_off(r, c, ldt)</code> tells you where the number in row <code>r</code>, column <code>c</code> lives.</p>
+  <figure class="diagram">
+    <div class="scroll"><svg viewBox="0 0 900 190" role="img" aria-label="A matrix of 20 rows and 40 columns is stored as 2 rows of 3 tiles. The tiles are stored one after another, 0 to 5. Unused space is zero." font-family="Noto Sans, system-ui, sans-serif">
+      <text x="0" y="18" font-size="16" fill="#526273">A matrix of 20 rows and 40 columns</text>
+      <g stroke="#fff" stroke-width="3" fill="#dbe4f0"><rect x="0" y="30" width="78" height="78"/><rect x="78" y="30" width="78" height="78"/><rect x="156" y="30" width="78" height="78"/><rect x="0" y="108" width="78" height="78"/><rect x="78" y="108" width="78" height="78"/><rect x="156" y="108" width="78" height="78"/></g>
+      <path d="M0 30H195V127.5H0z" fill="#3567b0" opacity=".75"/>
+      <g stroke="#fff" stroke-width="3" fill="none"><path d="M78 30V186M156 30V186M0 108H234"/></g>
+      <g fill="#fff" font-size="24" font-weight="700" text-anchor="middle"><text x="39" y="78">0</text><text x="117" y="78">1</text><text x="176" y="78">2</text></g>
+      <g fill="#13202d" font-size="24" font-weight="700" text-anchor="middle"><text x="39" y="166">3</text><text x="117" y="166">4</text><text x="195" y="166">5</text></g>
+      <path d="M262 108H318" stroke="#13202d" stroke-width="2.5"/><path d="M328 108l-12-6v12z" fill="#13202d"/>
+      <text x="352" y="68" font-size="16" fill="#526273">In memory: 6 tiles of 256 bytes, ldt = 3 tiles per row</text>
+      <g font-size="22" font-weight="700" text-anchor="middle"><g fill="#3567b0"><rect x="352" y="82" width="84" height="52" rx="4"/><rect x="442" y="82" width="84" height="52" rx="4"/></g><rect x="532" y="82" width="84" height="52" rx="4" fill="#8fadd6"/><g fill="#bccde4"><rect x="622" y="82" width="84" height="52" rx="4"/><rect x="712" y="82" width="84" height="52" rx="4"/><rect x="802" y="82" width="84" height="52" rx="4"/></g><g fill="#fff"><text x="394" y="116">0</text><text x="484" y="116">1</text></g><g fill="#13202d"><text x="574" y="116">2</text><text x="664" y="116">3</text><text x="754" y="116">4</text><text x="844" y="116">5</text></g></g>
+    </svg></div>
+    <figcaption>The number of tiles in one row of tiles is called <code>ldt</code>, and every lego asks for it. Pale areas are padding, always zero.</figcaption>
+  </figure>
+  <h3>A lego returns 0 when all is well</h3>
+  <p>If a size or a pointer is wrong it returns -1 and does nothing.</p>
+</section>
+
+<section id="setup">
+  <h2>Set up</h2>
+  <p>You need a C++ compiler, Python with NumPy, and the RISC-V version of GCC. On Ubuntu or Debian:</p>
+  <pre class="cmd" data-skip="needs administrator rights">sudo apt install g++ make git python3-numpy gcc-riscv64-unknown-elf</pre>
+  <p>Then get the code. CRUDA is on the <code>cuda_prototype</code> branch:</p>
+  <pre class="cmd" data-skip="the checks already run in a fresh clone">git clone -b cuda_prototype https://github.com/vroopaaa/RISCV_CPU.git
+cd RISCV_CPU</pre>
+  <p>Run everything below from that folder. To check that the compiler is there:</p>
+  <pre class="cmd">riscv64-unknown-elf-gcc --version</pre>
+</section>
+
+<section id="first-program">
+  <h2>A first program on the GPU</h2>
+  <p>This adds two lists of 1000 numbers. The function <code>vadd</code> is the <b>kernel</b>, the part that runs on the GPU, once for every item. Each copy asks which item is its own and adds that one pair.</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/tests/vadd.c#L1-L12">CRUDA/tests/vadd.c</a>, lines 1–12</figcaption>
+<pre data-src="CRUDA/tests/vadd.c" data-lines="1-12" tabindex="0">#include &lt;stdint.h&gt;
+#include "simt_isa.h"
+
+#define N 1000
+int32_t a[N], b[N], c[N];
+struct args { int32_t *a, *b, *c; } args = { a, b, c };
+
+void vadd(void* p) {
+    struct args* g = (struct args*)p;
+    uint32_t i = simt_item_idx();
+    g-&gt;c[i] = g-&gt;a[i] + g-&gt;b[i];
+}</pre></figure>
+  <p><code>main</code> runs on the CPU. It fills the lists, starts the kernel for N items, and checks every sum. <code>simt_run</code> returns when the GPU has finished.</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/tests/vadd.c#L14-L21">CRUDA/tests/vadd.c</a>, lines 14–21</figcaption>
+<pre data-src="CRUDA/tests/vadd.c" data-lines="14-21" tabindex="0">int main(void) {
+    for (int i = 0; i &lt; N; i++) { a[i] = i; b[i] = 2 * i; }
+    simt_run(vadd, N, &amp;args);
+    int ok = 0;
+    for (int i = 0; i &lt; N; i++) ok += (c[i] == 3 * i);
+    //return ok;                         // expect x10 = 1000 = 0x3e8
+    return (ok == N) ? 0x600D : 0xBAD;    // x10 = 0x600d means all good
+}</pre></figure>
+  <p>Run it:</p>
+  <pre class="cmd">scripts/emul 32I CRUDA/tests/vadd.c</pre>
+  <p>The script compiles the program, builds the emulator, runs it, and prints the registers. The value that <code>main</code> returned is in <code>x10</code>:</p>
+  <pre class="screen" data-shown>x8: 0x00000000  x9: 0x00000000  x10: 0x0000600d  x11: 0x00000000</pre>
+  <p><code>600d</code> is hexadecimal for “good”, or as near as it gets. You can also <a href="demo.html">run this program in your browser</a>.</p>
+</section>
+
+<section id="first-network">
+  <h2>A first network</h2>
+  <p>Now with legos. This program sorts 4 inputs into 3 classes: a matrix multiply gives each class a score, and softmax turns the scores into probabilities. Save <a href="demo/first_net.c" download>first_net.c</a> in the folder you are in. Its heart is two calls:</p>
+  <pre>nn_gemm(X, 1, W, 1, 0, scores, 1, 4, 4, 3, 0)          // scores = X × W, on the NPU
+nn_softmax(scores, 1, P, 1, 4, 3, exp_table)           // probabilities, on the GPU</pre>
+  <p>A program that uses legos is linked with their files from <code>CRUDA/kernels/</code>. Files with GPU code must be compiled at <code>-O0</code>, and everything else can use <code>-O2</code>:</p>
+  <pre class="cmd">FLAGS="-march=rv32im -mabi=ilp32 -nostdlib -nostartfiles -ffreestanding"
+FLAGS="$FLAGS -I CRUDA/include -I 32I/tests/simt -I 32I/tests/npu"
+riscv64-unknown-elf-gcc $FLAGS -O2 -c 32I/tests/python/start.s first_net.c CRUDA/kernels/gemm.c CRUDA/kernels/print.c
+riscv64-unknown-elf-gcc $FLAGS -O0 -c CRUDA/kernels/softmax.c
+riscv64-unknown-elf-gcc $FLAGS -T CRUDA/link.ld -o first_net.elf start.o first_net.o gemm.o print.o softmax.o
+riscv64-unknown-elf-objcopy -O binary first_net.elf first_net.bin</pre>
+  <p>Keep <code>start.o</code> first in the list, because the CPU starts at address 0. A warning about “RWX permissions” is harmless. Then build the emulator and run the program, with a limit of a million cycles:</p>
+  <pre class="cmd">make -C 32I build/run_test
+32I/build/run_test first_net.bin 1000000</pre>
+  <pre class="screen" data-shown>input 0:  class 0  80%  class 1   8%  class 2  10%
+input 1:  class 0   7%  class 1  85%  class 2   7%
+input 2:  class 0   8%  class 1   7%  class 2  84%
+input 3:  class 0  44%  class 1  39%  class 2  16%
+matrix multiply on the NPU: 142 cycles
+softmax on the GPU:         675 cycles</pre>
+  <p>The first three inputs are clear cases. The fourth is a mix of two classes, and the network says so. The percentages don’t quite add up to 100, because probabilities are kept in steps of 1/128. The NPU’s cycle count is a <a href="code/npu.html#limits">lower bound</a>.</p>
+</section>
+
+<section id="legos">
+  <h2>The legos</h2>
+  <div class="scroll"><table class="legos">
+    <thead><tr><th>Lego</th><th>What it works out</th><th>Runs on</th></tr></thead>
+    <tbody>
+      <tr><td><code>nn_gemm</code></td><td>Matrix multiply: Y = X × W + bias<br><code class="call">nn_gemm(X, 1, W, 1, bias, Y, 1, M, K, N, shift);</code></td><td>NPU</td></tr>
+      <tr><td><code>nn_gemm_bt</code></td><td>The same with W turned on its side, as attention needs<br><code class="call">nn_gemm_bt(X, 1, W, 1, bias, Y, 1, M, K, N, shift);</code></td><td>NPU</td></tr>
+      <tr><td><code>nn_lut8</code></td><td>Looks every number up in a table of 256 values. Use it for GELU, ReLU or any other curve<br><code class="call">nn_lut8(X, 1, Y, 1, rows, cols, table);</code></td><td>GPU</td></tr>
+      <tr><td><code>nn_add</code></td><td>Adds two matrices, number by number. Each can be scaled up first, by its own shift<br><code class="call">nn_add(A, 1, 0, B, 1, 0, Y, 1, rows, cols, shift);</code></td><td>GPU</td></tr>
+      <tr><td><code>nn_mul</code></td><td>Multiplies two matrices, number by number<br><code class="call">nn_mul(A, 1, B, 1, Y, 1, rows, cols, shift);</code></td><td>GPU</td></tr>
+      <tr><td><code>nn_softmax</code></td><td>Turns each row of scores into probabilities, in steps of 1/128<br><code class="call">nn_softmax(S, 1, P, 1, rows, cols, exp_table);</code></td><td>GPU</td></tr>
+      <tr><td><code>nn_layernorm</code></td><td>Shifts and scales each row so that its numbers average 0 with an even spread<br><code class="call">nn_layernorm(X, 1, Y, 1, rows, cols, gamma, beta, shift);</code></td><td>GPU</td></tr>
+    </tbody>
+  </table></div>
+  <p>The 1 after each matrix is its <code>ldt</code>, here for matrices at most 16 columns wide. Two helpers round it off: <code>nn_cycles()</code> reads the clock, and <code>nn_printf()</code> prints from the CPU.</p>
+  <details><summary>The exact definitions, from nn.h</summary>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/include/nn.h#L103-L174">CRUDA/include/nn.h</a>, lines 103–174</figcaption>
+<pre data-src="CRUDA/include/nn.h" data-lines="103-174" tabindex="0">// GEMM on the NPU (docs/design/gemm.md):
+//   Y = sat8(rshift(X . W + bias, shift))
+// X is M x K, W is K x N, Y is M x N; bias is NN_PAD16(N) int32 or NULL.
+// Returns 0, or -1 without touching the NPU if a parameter is invalid.
+int nn_gemm(const int8_t*  X, uint32_t ldt_x,
+            const int8_t*  W, uint32_t ldt_w,
+            const int32_t* bias,
+            int8_t*        Y, uint32_t ldt_y,
+            uint32_t M, uint32_t K, uint32_t N,
+            uint32_t shift);
+
+// GEMM with a transposed weight on the NPU (docs/design/gemm_bt.md):
+//   Y = sat8(rshift(X . Wt^T + bias, shift))
+// Wt is stored N x K (ldt_wt &gt;= NN_PAD16(K)/16); the NPU loads its tiles with
+// load_b_t. Everything else as nn_gemm.
+int nn_gemm_bt(const int8_t*  X,  uint32_t ldt_x,
+               const int8_t*  Wt, uint32_t ldt_wt,
+               const int32_t* bias,
+               int8_t*        Y,  uint32_t ldt_y,
+               uint32_t M, uint32_t K, uint32_t N,
+               uint32_t shift);
+
+// Lookup table on the GPU (docs/design/lut8.md):
+//   Y(r, c) = table[X(r, c) + 128]      for every real element; padding untouched
+// table is 256 int8 values, table[i] = f(i - 128). Y == X (same ldt) is allowed.
+// Returns 0, or -1 without launching anything if a parameter is invalid.
+int nn_lut8(const int8_t* X, uint32_t ldt_x,
+            int8_t*       Y, uint32_t ldt_y,
+            uint32_t rows, uint32_t cols,
+            const int8_t* table);
+
+// Element-wise add / multiply on the GPU (docs/design/eltwise.md):
+//   nn_add: Y = sat8(rshift(A * 2^sa + B * 2^sb, shift))    0 &lt;= sa, sb &lt;= 16
+//   nn_mul: Y = sat8(rshift(A * B, shift))
+// for every real element; padding untouched. Y == A or Y == B (same ldt as
+// that operand) is allowed, and so is A == B. shift 0 - 31.
+// Return 0, or -1 without launching anything if a parameter is invalid.
+int nn_add(const int8_t* A, uint32_t ldt_a, uint32_t sa,
+           const int8_t* B, uint32_t ldt_b, uint32_t sb,
+           int8_t*       Y, uint32_t ldt_y,
+           uint32_t rows, uint32_t cols, uint32_t shift);
+
+int nn_mul(const int8_t* A, uint32_t ldt_a,
+           const int8_t* B, uint32_t ldt_b,
+           int8_t*       Y, uint32_t ldt_y,
+           uint32_t rows, uint32_t cols, uint32_t shift);
+
+// Softmax along each row on the GPU (docs/design/softmax.md):
+//   m = row max;  e = table[m - X];  S = row sum of e;
+//   Y = min(127, (e * 128 + S / 2) / S)        probability in steps of 1/128
+// table is 256 uint16 values (table[d] = round(2^15 * exp(-d * s_in)) for a
+// real softmax), table[0] &gt;= 1. Padding is neither read nor written.
+// 1 &lt;= cols &lt;= 65535; Y == X (same ldt) is allowed.
+// Returns 0, or -1 without launching anything if a parameter is invalid.
+int nn_softmax(const int8_t*   X, uint32_t ldt_x,
+               int8_t*         Y, uint32_t ldt_y,
+               uint32_t rows, uint32_t cols,
+               const uint16_t* table);
+
+// Layer normalization along each row on the GPU (docs/design/layernorm.md):
+//   s1 = sum x;  s2 = sum x^2;  q = isqrt(n * s2 - s1^2) (1 if 0);  n = cols
+//   t  = round((n * x - s1) * gamma[c] / q)      (half away from zero)
+//   Y  = sat8(rshift(t + beta[c], shift))
+// gamma: cols int8, beta: cols int32 (|beta| &lt;= 2^29). Padding is neither read
+// nor written. 1 &lt;= cols &lt;= 32767; shift 0 - 31; Y == X (same ldt) is allowed.
+// Returns 0, or -1 without launching anything if a parameter is invalid.
+int nn_layernorm(const int8_t*  X, uint32_t ldt_x,
+                 int8_t*        Y, uint32_t ldt_y,
+                 uint32_t rows, uint32_t cols,
+                 const int8_t*  gamma,
+                 const int32_t* beta,
+                 uint32_t shift);</pre></figure>
+  </details>
+  <p>Each lego also has a design note, with its arithmetic and its cost, in <a href="https://github.com/vroopaaa/RISCV_CPU/tree/8c548b6/CRUDA/docs/design"><code>CRUDA/docs/design/</code></a>.</p>
+</section>
+
+<section id="own-kernel">
+  <h2>Write your own kernel</h2>
+  <p>Start from <code>vadd.c</code>, change the line that does the work, and keep to these rules. They come from the way the <a href="code/gpu.html">GPU</a> works.</p>
+  <ol>
+    <li><b>The shape is always</b> <code>void name(void* args)</code>. Put pointers and sizes in a struct and pass its address to <code>simt_run</code>.</li>
+    <li><b>Work on one item,</b> the one <code>simt_item_idx()</code> gives you. Don’t assume how many items run together.</li>
+    <li><b>Don’t use a plain <code>if</code> on an item’s own data.</b> All 32 lanes of a warp must take the same path. Compute both answers and pick one with arithmetic, as in the clamp below, or use <code>simt_split</code> and <code>simt_join</code>.</li>
+    <li><b>Write results to memory before <code>simt_join()</code>,</b> not into a variable you read afterwards.</li>
+    <li><b>Keep local variables small.</b> Each lane has a 1 KB stack.</li>
+    <li><b>Compile at <code>-O0</code>.</b> The header refuses anything else. <code>scripts/emul</code> does this by default.</li>
+    <li><b>No printing, NPU instructions or launches inside a kernel.</b> The last two stop the GPU with an error. Printing would mix up the lanes’ letters.</li>
+  </ol>
+  <p>This is CRUDA’s own clamp to the 8-bit range. A comparison gives 0 or 1, so it can be used in a sum instead of an <code>if</code>:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/include/nn.h#L60-L67">CRUDA/include/nn.h</a>, lines 60–67</figcaption>
+<pre data-src="CRUDA/include/nn.h" data-lines="60-67" tabindex="0">// Clamp to [-128, 127]. The comparisons give 0/1 values, not branches.
+static inline __attribute__((always_inline)) int32_t nn_sat8(int32_t v) {
+    int32_t hi = v &gt; 127;
+    v = v + hi * (127 - v);
+    int32_t lo = v &lt; -128;
+    v = v + lo * (-128 - v);
+    return v;
+}</pre></figure>
+  <p>When something goes wrong, look at what every lane did. This writes the trace to <code>vadd.trace.txt</code>:</p>
+  <pre class="cmd">scripts/assemblyinstruction CRUDA/tests/vadd.c -trace</pre>
+</section>
+
+<section id="model">
+  <h2>A full model</h2>
+  <p>The largest program so far is one block of a vision transformer, the kind of network that finds objects in pictures: <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/models/sparse_vit_det/vit.c"><code>CRUDA/models/sparse_vit_det/vit.c</code></a>. It handles 256 pieces of an image at once, each described by 384 numbers, in 12 steps. Six of the seven legos cover all of them.</p>
+  <p>To measure the gain, the same arithmetic was also written in plain C for the CPU alone, in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/models/sparse_vit_det/vit_baseline.c"><code>CRUDA/models/sparse_vit_det/vit_baseline.c</code></a>. Both give exactly the same output.</p>
+  <h3 id="steps">Clock cycles per step, with a scalar CPU</h3>
+  <p class="legend"><span class="key npu">NPU</span> <span class="key gpu">GPU</span></p>
+  <div class="scroll"><table class="steps-table" aria-labelledby="steps">
+    <thead><tr><th>#</th><th>Step</th><th>Runs on</th><th>With CRUDA</th><th class="num">Cycles</th><th class="num">CPU alone</th><th class="num">Gain</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><b>LayerNorm 1</b><span>Evens out each row so values stay in a steady range</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:52.2%"></i></td><td class="num"><span data-fact="s1-cruda">148,372</span></td><td class="num"><span data-fact="s1-base">2,680,093</span></td><td class="num"><span data-fact="s1-x">18.1×</span></td></tr>
+      <tr><td>2</td><td><b>QKV projection</b><span>Makes three versions of the input: queries, keys and values</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:75.0%"></i></td><td class="num"><span data-fact="s2-cruda">213,167</span></td><td class="num"><span data-fact="s2-base">796,853,382</span></td><td class="num"><span data-fact="s2-x">3738.2×</span></td></tr>
+      <tr><td>3</td><td><b>Scores</b><span>Compares every query with every key</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:5.2%"></i></td><td class="num"><span data-fact="s3-cruda">14,742</span></td><td class="num"><span data-fact="s3-base">25,816,062</span></td><td class="num"><span data-fact="s3-x">1751.2×</span></td></tr>
+      <tr><td>4</td><td><b>Softmax</b><span>Turns each row of scores into weights that add up to 1</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:24.4%"></i></td><td class="num"><span data-fact="s4-cruda">69,279</span></td><td class="num"><span data-fact="s4-base">1,244,194</span></td><td class="num"><span data-fact="s4-x">18.0×</span></td></tr>
+      <tr><td>5</td><td><b>Weighted sum (P·V)</b><span>Mixes the values, using those weights</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:6.8%"></i></td><td class="num"><span data-fact="s5-cruda">19,228</span></td><td class="num"><span data-fact="s5-base">23,404,430</span></td><td class="num"><span data-fact="s5-x">1217.2×</span></td></tr>
+      <tr><td>6</td><td><b>Output projection</b><span>Combines the six attention heads</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:25.0%"></i></td><td class="num"><span data-fact="s6-cruda">71,135</span></td><td class="num"><span data-fact="s6-base">265,618,989</span></td><td class="num"><span data-fact="s6-x">3734.0×</span></td></tr>
+      <tr><td>7</td><td><b>Residual 1</b><span>Adds the original input back in</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:43.6%"></i></td><td class="num"><span data-fact="s7-cruda">123,858</span></td><td class="num"><span data-fact="s7-base">983,063</span></td><td class="num"><span data-fact="s7-x">7.9×</span></td></tr>
+      <tr><td>8</td><td><b>LayerNorm 2</b><span>Evens out each row again</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:52.2%"></i></td><td class="num"><span data-fact="s8-cruda">148,373</span></td><td class="num"><span data-fact="s8-base">2,680,040</span></td><td class="num"><span data-fact="s8-x">18.1×</span></td></tr>
+      <tr><td>9</td><td><b>MLP layer 1 (FC1)</b><span>Widens each row from 384 to 1536 numbers</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:100.0%"></i></td><td class="num"><span data-fact="s9-cruda">284,182</span></td><td class="num"><span data-fact="s9-base">1,062,470,478</span></td><td class="num"><span data-fact="s9-x">3738.7×</span></td></tr>
+      <tr><td>10</td><td><b>GELU</b><span>Bends each number through a smooth curve</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:89.8%"></i></td><td class="num"><span data-fact="s10-cruda">255,084</span></td><td class="num"><span data-fact="s10-base">2,752,533</span></td><td class="num"><span data-fact="s10-x">10.8×</span></td></tr>
+      <tr><td>11</td><td><b>MLP layer 2 (FC2)</b><span>Narrows each row back to 384</span></td><td>NPU</td>
+        <td class="bar npu"><i style="width:93.1%"></i></td><td class="num"><span data-fact="s11-cruda">264,670</span></td><td class="num"><span data-fact="s11-base">1,058,342,427</span></td><td class="num"><span data-fact="s11-x">3998.7×</span></td></tr>
+      <tr><td>12</td><td><b>Residual 2</b><span>Adds the earlier result back in</span></td><td>GPU</td>
+        <td class="bar gpu"><i style="width:43.6%"></i></td><td class="num"><span data-fact="s12-cruda">123,855</span></td><td class="num"><span data-fact="s12-base">1,572,887</span></td><td class="num"><span data-fact="s12-x">12.7×</span></td></tr>
+    </tbody>
+    <tfoot><tr><td></td><td><b>All 12 steps</b></td><td></td><td></td><td class="num"><b><span data-fact="vit-cruda-scalar">1,735,945</span></b></td><td class="num"><b><span data-fact="vit-base-scalar">3,244,418,578</span></b></td><td class="num"><b><span data-fact="vit-speedup-scalar">1869×</span></b></td></tr></tfoot>
+  </table></div>
+  <p>On the CPU alone, nearly all the time goes into the matrix multiplies. With CRUDA the work is split about evenly between the two helpers. The largest GPU step is GELU, which looks up every number one by one.</p>
+  <p class="note"><strong>Read these as a best case.</strong> NPU cycles are lower bounds, because every NPU instruction counts as one cycle and waiting for memory is free. The weights are random numbers, so the block does the right amount of work but doesn’t recognise anything.</p>
+  <p>You can <a href="demo.html">run the block in your browser</a>. To run both versions in every CPU mode and compare them, which takes about ten minutes:</p>
+  <pre class="cmd" data-skip="run from demo.html's copy of the same command">python3 CRUDA/models/sparse_vit_det/run_vit.py -v</pre>
+</section>
+
+<section id="testing">
+  <h2>Test a lego</h2>
+  <p>Each lego has a test that fills it with random data, runs it on the emulator in every CPU mode, and compares it with a Python version:</p>
+  <pre class="cmd">python3 CRUDA/run_nn_tests.py --lego softmax</pre>
+  <p>The test also checks that the padding stays zero and that nothing outside the result was touched. To add a lego, you write its kernel, its Python version in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/ref/nn_ref.py"><code>CRUDA/ref/nn_ref.py</code></a> and a list of test cases in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/run_nn_tests.py"><code>CRUDA/run_nn_tests.py</code></a>. The <a href="code/tests.html">tests page</a> shows how every suite is run.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="demo.html">Run these programs now <span>The emulator, in your browser</span></a>
+  <a href="code/gpu.html">How the GPU works <span>Lanes, warps and SMs</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The GPU: RSVP's SIMT cores</title>
+<meta name="description" content="How RSVP's GPU works: SMs, warps and lanes, how lanes take different paths, how the CPU launches work, and how the Workforce splits it, with an interactive example.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+<script src="../assets/workforce.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="true">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html">Overview</a><a href="cpu.html">CPU</a><a href="superscalar.html">Superscalar</a><a href="npu.html">NPU</a><a href="gpu.html" aria-current="page">GPU</a><a href="tests.html">Tests</a></nav>
+<h1>The GPU</h1>
+
+<section id="what">
+  <p class="lead">The GPU runs one small program, called a <b>kernel</b>, for many items at once. To add two lists of 1000 numbers, you write the code that adds one pair and ask for it to run 1000 times.</p>
+  <p>The design follows CUDA, the system used to program NVIDIA GPUs. If you know CUDA, the words here mean what you expect. Kernels are plain C functions.</p>
+</section>
+
+<section id="sm">
+  <h2>Lanes, warps and SMs</h2>
+  <p>Three words describe the hardware, from small to large:</p>
+  <ul>
+    <li>A <b>lane</b> works on one item. It has its own 32 registers and its own small stack.</li>
+    <li>A <b>warp</b> is 32 lanes that move together. The GPU reads one instruction, and all 32 lanes carry it out, each on its own numbers. This style is called <b>SIMT</b>: single instruction, multiple threads.</li>
+    <li>An <b>SM</b>, short for streaming multiprocessor, is one core of the GPU. It holds 4 warps. There are 4 SMs, so 512 lanes in all.</li>
+  </ul>
+  <figure class="diagram">
+    <div class="scroll"><svg viewBox="0 0 1000 250" role="img" aria-label="Four SMs. Each holds four warps of 32 lanes. One instruction is sent to all the lanes of a warp." font-family="Noto Sans, system-ui, sans-serif">
+      <defs><pattern id="lanes" width="17" height="24" patternUnits="userSpaceOnUse"><rect width="14" height="24" fill="#2e9e8f"/></pattern></defs>
+      <rect x="0" y="0" width="664" height="250" rx="10" fill="#f1f4f8"/>
+      <text x="22" y="34" font-size="20" font-weight="700" fill="#13202d">SM 0</text>
+      <rect x="98" y="14" width="542" height="30" rx="5" fill="#13202d"/><text x="112" y="35" font-size="16" fill="#fff">one instruction, sent to every lane of a warp</text>
+      <g font-size="16" fill="#526273"><text x="22" y="82">Warp 0</text><text x="22" y="122">Warp 1</text><text x="22" y="162">Warp 2</text><text x="22" y="202">Warp 3</text></g>
+      <g fill="url(#lanes)"><rect width="541" height="24" transform="translate(98 65)"/><rect width="541" height="24" transform="translate(98 105)"/><rect width="541" height="24" transform="translate(98 145)"/><rect width="541" height="24" transform="translate(98 185)"/></g>
+      <text x="98" y="234" font-size="16" fill="#526273">32 lanes</text>
+      <g fill="#1f7f73"><rect x="690" y="0" width="90" height="250" rx="10"/><rect x="800" y="0" width="90" height="250" rx="10"/><rect x="910" y="0" width="90" height="250" rx="10"/></g>
+      <g fill="#fff" font-size="20" font-weight="700" text-anchor="middle"><text x="735" y="132">SM 1</text><text x="845" y="132">SM 2</text><text x="955" y="132">SM 3</text></g>
+    </svg></div>
+    <figcaption>The registers are stored lane by lane, so in hardware all 32 lanes could read their numbers in the same cycle.</figcaption>
+  </figure>
+</section>
+
+<section id="divergence">
+  <h2>When lanes disagree</h2>
+  <p>All lanes of a warp run the same instruction, so what happens at an <code>if</code>? Both sides are run, one after the other, and lanes that shouldn’t take part are switched off. Two instructions do this: <b>SPLIT</b> turns off the lanes where a condition is false, and <b>JOIN</b> turns them back on.</p>
+  <p>This kernel keeps positive numbers and divides negative ones by 8. Here are 8 lanes of it:</p>
+  <div class="scroll"><table class="lanes">
+    <thead><tr><th>Step</th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+    <tbody>
+      <tr><th><code>v = in[i]</code></th><td>5</td><td>-16</td><td>7</td><td>-40</td><td>0</td><td>3</td><td>-8</td><td>4</td></tr>
+      <tr><th><code>simt_split(v &lt; 0)</code></th><td class="off">off</td><td>on</td><td class="off">off</td><td>on</td><td class="off">off</td><td class="off">off</td><td>on</td><td class="off">off</td></tr>
+      <tr><th><code>out[i] = v / 8</code></th><td class="off"></td><td>-2</td><td class="off"></td><td>-5</td><td class="off"></td><td class="off"></td><td>-1</td><td class="off"></td></tr>
+      <tr><th><code>simt_join()</code></th><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td></tr>
+      <tr><th><code>simt_split(v >= 0)</code></th><td>on</td><td class="off">off</td><td>on</td><td class="off">off</td><td>on</td><td>on</td><td class="off">off</td><td>on</td></tr>
+      <tr><th><code>out[i] = v</code></th><td>5</td><td class="off"></td><td>7</td><td class="off"></td><td>0</td><td>3</td><td class="off"></td><td>4</td></tr>
+      <tr><th><code>simt_join()</code></th><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td><td>on</td></tr>
+    </tbody>
+  </table></div>
+  <p>The warp pays for both sides, which is why GPU code avoids <code>if</code> where it can. In C it looks like this:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/tests/simt/grid_tests/c_relu.c#L15-L26">32I/tests/simt/grid_tests/c_relu.c</a>, lines 15–26</figcaption>
+<pre data-src="32I/tests/simt/grid_tests/c_relu.c" data-lines="15-26" tabindex="0">void leaky_relu(void* p) {
+    struct relu_args* r = (struct relu_args*)p;
+    uint32_t i = simt_global_id();
+    int32_t v = r-&gt;in[i];
+    uint32_t neg = v &lt; 0;
+    if (simt_split(neg))           // if (v &lt; 0)
+        r-&gt;out[i] = v / 8;
+    simt_join();
+    if (simt_split(!neg))          // else
+        r-&gt;out[i] = v;
+    simt_join();
+}</pre></figure>
+  <p>SPLIT saves the current set of lanes on a small stack, so one split can sit inside another. An ordinary branch, such as a loop, needs no SPLIT as long as every active lane goes the same way. If they don’t, the emulator stops with an error.</p>
+</section>
+
+<section id="launch">
+  <h2>Starting work from the CPU</h2>
+  <p>The CPU starts the GPU with one instruction, <b>LAUNCH</b>, code <code>0x5B</code>. It then waits until the GPU has finished. There are two forms:</p>
+  <ul>
+    <li><code>simt_run(kernel, N, &amp;args)</code> is the one to use. You give the number of items, and the hardware decides how to spread them. This is called a <b>Work launch</b>.</li>
+    <li><code>simt_launch(kernel, threads, blocks, &amp;args)</code> is the older form, as in CUDA. The program chooses the shape itself.</li>
+  </ul>
+  <p>Inside the kernel, <code>simt_item_idx()</code> tells a lane which item is its own:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/tests/vadd.c#L8-L16">CRUDA/tests/vadd.c</a>, lines 8–16</figcaption>
+<pre data-src="CRUDA/tests/vadd.c" data-lines="8-16" tabindex="0">void vadd(void* p) {
+    struct args* g = (struct args*)p;
+    uint32_t i = simt_item_idx();
+    g-&gt;c[i] = g-&gt;a[i] + g-&gt;b[i];
+}
+
+int main(void) {
+    for (int i = 0; i &lt; N; i++) { a[i] = i; b[i] = 2 * i; }
+    simt_run(vadd, N, &amp;args);</pre></figure>
+  <p>Because the program never mentions SMs or warps, the same file runs unchanged on a smaller or larger GPU, with the same results.</p>
+</section>
+
+<section id="figure">
+  <h2>Try it: splitting the work</h2>
+  <p>The part that splits the work is called the <b>Workforce</b>. It cuts N items into <b>blocks</b> that each fit in one SM. The <b>GridLauncher</b> then gives every block to the SM that will be free first.</p>
+  <div id="work-live" hidden>
+    <div class="window-tools">
+      <label>Number of items, N <input type="text" inputmode="numeric" id="work-n" value="1000" size="8" autocomplete="off"></label>
+      <button type="button" data-n="33">33</button> <button type="button" data-n="256">256</button> <button type="button" data-n="1000">1000</button>
+    </div>
+    <p id="work-message" aria-live="polite"></p>
+    <div id="work-sms">
+      <div><h3>SM 0</h3><ul class="work-list"></ul></div><div><h3>SM 1</h3><ul class="work-list"></ul></div>
+      <div><h3>SM 2</h3><ul class="work-list"></ul></div><div><h3>SM 3</h3><ul class="work-list"></ul></div>
+    </div>
+  </div>
+  <div id="work-static"><div class="scroll"><table>
+    <thead><tr><th>N</th><th>Block size</th><th>Blocks</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>32</td><td>1, with 31 lanes off</td></tr>
+      <tr><td>33</td><td>32</td><td>2: one of 32 items and one of 1</td></tr>
+      <tr><td>256</td><td>64</td><td>4, one for each SM</td></tr>
+      <tr><td>1000</td><td>128</td><td>8: seven of 128 items and one of 104</td></tr>
+    </tbody>
+  </table></div></div>
+  <p class="caption">The rule: share N between the SMs, round up to whole warps, and never go above the 128 items one SM can hold. The figure assumes every item takes equally long.</p>
+</section>
+
+<section id="faults">
+  <h2>When something goes wrong</h2>
+  <p>A lane can run ordinary arithmetic, loads, stores, branches and the GPU’s own instructions. Anything else, such as an NPU instruction or another launch from inside a kernel, stops the block with an error that names the instruction. The launcher then drops the remaining blocks and the CPU halts.</p>
+  <p>A kernel that never ends is cut off after one million instructions per block.</p>
+</section>
+
+<section id="code">
+  <h2>In the code</h2>
+  <p>Three classes, each with one job:</p>
+  <ul>
+    <li><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/Workforce.cpp"><code>32I/src/Workforce.cpp</code></a> only does the arithmetic of splitting.</li>
+    <li><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/GridLauncher.cpp"><code>32I/src/GridLauncher.cpp</code></a> hands blocks to SMs and counts cycles.</li>
+    <li><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/SIMT.cpp"><code>32I/src/SIMT.cpp</code></a> is one SM. It uses the CPU’s own decoder and arithmetic, so an addition is written only once.</li>
+  </ul>
+  <p>The splitting rule:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/Workforce.cpp#L12-L21">32I/src/Workforce.cpp</a>, lines 12–21</figcaption>
+<pre data-src="32I/src/Workforce.cpp" data-lines="12-21" tabindex="0">Workforce::Workforce(uint32_t num_items, uint32_t num_sms, uint32_t threads_per_sm)
+    : total_items(num_items), items_per_block(0), block_count(0) {
+    if (num_items == 0 || num_sms == 0 || threads_per_sm == 0) return;
+    uint64_t per_sm         = ceil_div(num_items, num_sms);    // items each SM would get
+    uint64_t per_sm_rounded = ceil_div(per_sm, WARP) * WARP;   // threads: a multiple of 32
+    uint64_t size = (per_sm_rounded &lt; threads_per_sm) ? per_sm_rounded : threads_per_sm; // fit one SM
+    items_per_block = (uint32_t)size;
+    block_count     = (uint32_t)ceil_div(num_items, size);
+}
+</pre></figure>
+  <p>SPLIT and JOIN, where <code>tmask</code> is the set of lanes that are on:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/SIMT.cpp#L140-L157">32I/src/SIMT.cpp</a>, lines 140–157</figcaption>
+<pre data-src="32I/src/SIMT.cpp" data-lines="140-157" tabindex="0">case SIMT_SPLIT: { // rs1 = predicate reg, rs2 = reg holding reconv_pc
+    uint32_t old_mask = warp.tmask;
+    uint32_t taken_mask = 0;
+    for (int t = 0; t &lt; THREADS_PER_WARP; t++)
+        if ((old_mask &amp; (1u &lt;&lt; t)) &amp;&amp; read_reg(w, t, f.rs1) != 0)
+            taken_mask |= (1u &lt;&lt; t);
+    reg_t reconv_pc = read_reg(w, leader(w), f.rs2);
+    warp.ipdom_stack.push_back({old_mask, reconv_pc});
+    warp.tmask = taken_mask;
+    break;
+}
+case SIMT_JOIN: {
+    assert(!warp.ipdom_stack.empty() &amp;&amp; "SIMT JOIN with an empty ipdom_stack (unbalanced SPLIT/JOIN)");
+    IpdomEntry entry = warp.ipdom_stack.back();
+    warp.ipdom_stack.pop_back();
+    warp.tmask = entry.mask;
+    break;
+}</pre></figure>
+</section>
+
+<section id="limits">
+  <h2>What it leaves out</h2>
+  <ul>
+    <li><b>No warp scheduler yet.</b> A real SM switches between its warps whenever one has to wait. Here each SM runs its warps one after another, to the end.</li>
+    <li><b>No waiting between warps.</b> Because of that, the two instructions that need several warps running together, WSPAWN and BAR (a barrier), are not implemented.</li>
+    <li><b>Simple timing.</b> One instruction of one warp is one cycle, and memory is free. The SMs run side by side, so a launch takes as long as its busiest SM.</li>
+    <li><b>Kernels must be compiled without optimisation</b> (<code>-O0</code>). GCC doesn’t know that lanes can be off, and may move code to a place where they are.</li>
+  </ul>
+</section>
+
+<section id="tested">
+  <h2>How it is tested</h2>
+  <p>With assembly and C kernels, compiled by the normal compiler and compared with results worked out separately in Python. The same program file is also run on GPUs with 1 to 8 SMs, and has to give the same answer on all of them. The tests include broken kernels, to check that they fail in the right way. See the <a href="tests.html">tests page</a>.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="../cruda.html#own-kernel">Write a kernel <span>The CRUDA guide</span></a>
+  <a href="tests.html">How we know it works <span>The tests</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

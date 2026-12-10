@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSVP: an emulator of a small RISC-V computer for neural networks</title>
+<meta name="description" content="RSVP is an emulator of a small RISC-V computer with a matrix unit and a GPU, built to run neural networks. Learn how it works, read the code, or run it in your browser.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="index.html" aria-current="page">Home</a></li>
+    <li><a href="about.html">About</a></li>
+    <li><a href="architecture.html">Architecture</a></li>
+    <li><a href="code/index.html">Code</a></li>
+    <li><a href="cruda.html">CRUDA</a></li>
+    <li><a href="demo.html">Demo</a></li>
+    <li><a href="timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+  <div class="hero">
+    <div>
+      <h1>RSVP</h1>
+      <p class="lead">An emulator of a small RISC-V computer with a matrix unit and a GPU, built to run neural networks.</p>
+      <p class="quiet">An emulator is a program that behaves the way the chip would, one instruction at a time. It lets us design and measure the machine before anyone builds it. RISC-V is a public standard for processors, free for anyone to use.</p>
+    </div>
+    <svg viewBox="0 0 560 356" role="img" aria-label="A CPU sends work to a matrix unit and a GPU. All three share one memory." font-family="Noto Sans, system-ui, sans-serif">
+      <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#13202d"/></marker></defs>
+      <rect x="1" y="1" width="206" height="232" rx="8" fill="#1c2c47"/>
+      <text x="24" y="42" fill="#fff" font-size="24" font-weight="700">CPU</text>
+      <text x="24" y="72" fill="#c4d0e0" font-size="17">runs the program</text>
+      <text x="24" y="95" fill="#c4d0e0" font-size="17">and stays in charge</text>
+
+      <rect x="301" y="1" width="258" height="107" rx="8" fill="#3567b0"/>
+      <text x="324" y="37" fill="#fff" font-size="24" font-weight="700">Matrix unit</text>
+      <text x="324" y="65" fill="#dfe9f7" font-size="17">multiplies</text>
+      <text x="324" y="87" fill="#dfe9f7" font-size="17">matrices</text>
+      <g fill="#8fb1e0">
+        <path d="M482 22h14v14h-14zM500 22h14v14h-14zM518 22h14v14h-14zM482 40h14v14h-14zM500 40h14v14h-14zM518 40h14v14h-14zM482 58h14v14h-14zM500 58h14v14h-14zM518 58h14v14h-14z"/>
+      </g>
+
+      <rect x="301" y="126" width="258" height="107" rx="8" fill="#1f7f73"/>
+      <text x="324" y="162" fill="#fff" font-size="24" font-weight="700">GPU</text>
+      <text x="324" y="190" fill="#d3efea" font-size="17">one instruction,</text>
+      <text x="324" y="212" fill="#d3efea" font-size="17">many values</text>
+      <g fill="#86cfc4">
+        <path d="M476 147h7v38h-7zM487 147h7v38h-7zM498 147h7v38h-7zM509 147h7v38h-7zM520 147h7v38h-7zM531 147h7v38h-7z"/>
+      </g>
+
+      <g stroke="#13202d" stroke-width="2.5" fill="none">
+        <path d="M207 54H297" marker-end="url(#tip)"/>
+        <path d="M207 179H297" marker-end="url(#tip)"/>
+        <path d="M104 239V287" marker-end="url(#tip)" marker-start="url(#tip)"/>
+        <path d="M430 239V287" marker-end="url(#tip)" marker-start="url(#tip)"/>
+      </g>
+      <rect x="1" y="293" width="558" height="61" rx="8" fill="#f1f4f8" stroke="#9fb0c3"/>
+      <text x="24" y="331" fill="#13202d" font-size="20" font-weight="700">Memory</text>
+      <text x="536" y="330" fill="#526273" font-size="17" text-anchor="end">shared by all three</text>
+    </svg>
+  </div>
+
+  <section id="choose">
+    <h2>What do you want to know?</h2>
+    <ul class="choices">
+      <li><a href="about.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><rect x="1" y="9" width="26" height="30" rx="4" fill="#1c2c47"/><path d="M29 17h10M29 31h10" stroke="#13202d" stroke-width="2"/><rect x="41" y="5" width="30" height="17" rx="4" fill="#3567b0"/><rect x="41" y="26" width="30" height="17" rx="4" fill="#2e9e8f"/></svg>
+        <strong>What is this project?</strong>
+        <span>The idea in plain words. No background needed.</span></a></li>
+      <li><a href="architecture.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><rect x="1.5" y="2.5" width="69" height="43" rx="4" fill="#fff" stroke="#13202d" stroke-width="2"/><path d="M9 11h26" stroke="#13202d" stroke-width="3"/><rect x="9" y="18" width="15" height="12" fill="#1c2c47"/><rect x="28" y="18" width="17" height="12" fill="#3567b0"/><rect x="28" y="33" width="17" height="6" fill="#2e9e8f"/><rect x="9" y="33" width="15" height="6" fill="#cfd8e3"/><rect x="50" y="9" width="14" height="30" fill="#13202d"/></svg>
+        <strong>Show me the whole architecture</strong>
+        <span>The CPU, its two helpers and the memory, on one slide.</span></a></li>
+      <li><a href="code/index.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><g stroke-width="4" stroke-linecap="round"><path d="M3 8h22M33 8h16" stroke="#1c2c47"/><path d="M13 19h14M35 19h30" stroke="#3567b0"/><path d="M13 30h26" stroke="#2e9e8f"/><path d="M3 41h10" stroke="#1c2c47"/></g></svg>
+        <strong>I want the codebase in detail</strong>
+        <span>How each part works, and the files and functions behind it.</span></a></li>
+      <li><a href="cruda.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><g fill="#3567b0"><rect x="2" y="24" width="32" height="21" rx="2"/><rect x="7" y="19" width="8" height="6"/><rect x="21" y="19" width="8" height="6"/></g><g fill="#2e9e8f"><rect x="38" y="24" width="32" height="21" rx="2"/><rect x="43" y="19" width="8" height="6"/><rect x="57" y="19" width="8" height="6"/></g><g fill="#f5a623"><path d="M20 4h32v13H20z"/><path d="M25 0h8v5h-8zM39 0h8v5h-8z"/></g></svg>
+        <strong>I want to use CRUDA</strong>
+        <span>The project’s library of neural-network building blocks. Set it up, write a program, run a model.</span></a></li>
+      <li><a href="demo.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><rect x="1" y="2" width="70" height="44" rx="5" fill="#13202d"/><path d="M28 13v22l19-11z" fill="#f5a623"/></svg>
+        <strong>Let me try it</strong>
+        <span>Run programs on the real emulator, here in your browser.</span></a></li>
+      <li><a href="timeline.html">
+        <svg viewBox="0 0 72 48" aria-hidden="true"><path d="M3 24h66" stroke="#9fb0c3" stroke-width="3"/><circle cx="9" cy="24" r="6" fill="#1c2c47"/><circle cx="27" cy="24" r="6" fill="#3567b0"/><circle cx="45" cy="24" r="6" fill="#2e9e8f"/><circle cx="63" cy="24" r="8" fill="#f5a623"/></svg>
+        <strong>How did it get here?</strong>
+        <span>What was built when, from the first instruction to a neural network.</span></a></li>
+    </ul>
+  </section>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>
