@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superscalar mode: several instructions per cycle</title>
+<meta name="description" content="How RSVP's superscalar mode decides which instructions can run in the same clock cycle, with an interactive example, the branch predictor, and measured speedups.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+<script src="../assets/window.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="true">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html">Overview</a><a href="cpu.html">CPU</a><a href="superscalar.html" aria-current="page">Superscalar</a><a href="npu.html">NPU</a><a href="gpu.html">GPU</a><a href="tests.html">Tests</a></nav>
+<h1>Superscalar mode</h1>
+
+<section id="what">
+  <p class="lead">The plain CPU runs one instruction per cycle. In superscalar mode the same CPU looks at the next few instructions, works out which of them are safe to run together, and runs those in a single cycle.</p>
+  <p>Think of a kitchen. Two people can chop vegetables and boil water at the same time. Nobody can serve the soup before it is cooked. The hardware has to spot the difference, thousands of times, without help from the programmer.</p>
+  <p>The program doesn’t change. The same file runs in both modes and gives the same answer.</p>
+</section>
+
+<section id="window">
+  <h2>The window</h2>
+  <p>Each cycle the CPU reads a <b>window</b> of up to n instructions, where n is the width, from 1 to 10. It scans them in order and stops at the first one that isn’t safe. Everything before that point runs now. The rest is looked at again in the next cycle.</p>
+  <p>Instructions always start in program order and finish in program order. This is called <b>in-order</b> issue. Larger processors also let later instructions overtake, which takes far more hardware.</p>
+</section>
+
+<section id="figure">
+  <h2>Try it</h2>
+  <p>These are 12 real RISC-V instructions. Step through them and see which ones run together, and what stops each group. The rules are checked against the emulator at every width.</p>
+  <div id="window-live" hidden>
+    <div class="window-tools">
+      <label>Width <select id="window-width"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></label>
+      <button type="button" id="window-next">Next cycle</button>
+      <button type="button" id="window-reset">Start over</button>
+    </div>
+    <p id="window-why" aria-live="polite"></p>
+    <ol id="window-list"></ol>
+  </div>
+  <div id="window-static">
+    <p>At width 4 they take 6 cycles:</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Cycle</th><th>Instructions that run together</th><th>What stopped the group</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td><code>lw a1,0(t0)</code> · <code>lw a2,4(t0)</code> · <code>li t1,10</code></td><td>The next one needs <code>a1</code></td></tr>
+        <tr><td>2</td><td><code>add a3,a1,a2</code></td><td>The next one needs <code>a3</code></td></tr>
+        <tr><td>3</td><td><code>mul a4,a3,t1</code> · <code>sw a3,8(t0)</code></td><td>The next one is a second store</td></tr>
+        <tr><td>4</td><td><code>sw a2,12(t0)</code> · <code>addi t0,t0,4</code> · <code>li a5,1</code> · <code>jal t2,next</code></td><td>The jump</td></tr>
+        <tr><td>5</td><td><code>add a6,a4,a5</code></td><td>The next one needs <code>a6</code></td></tr>
+        <tr><td>6</td><td><code>xor a7,a6,a3</code></td><td>The end</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="rules">
+  <h2>The rules</h2>
+  <ol>
+    <li><b>Wait for results.</b> An instruction can’t join if it reads a register that an earlier one in the group is about to write.</li>
+    <li><b>One user per port.</b> Some parts of the machine can serve one instruction per cycle: the path for stores, and each of the NPU’s matrix inputs. Two instructions that need the same one can’t share a cycle. Loading the NPU’s two inputs together is fine, because each has its own path.</li>
+    <li><b>A jump is the last in its group.</b></li>
+    <li><b>A GPU launch runs alone.</b> It reads and writes memory in ways the CPU can’t see in advance.</li>
+  </ol>
+  <p>Two instructions may write the same register in one cycle. Results are stored in program order, so the later one wins, as it should.</p>
+</section>
+
+<section id="predictor">
+  <h2>Guessing at branches</h2>
+  <p>A branch is an instruction that may or may not jump, such as the test at the end of a loop. Waiting to find out would end almost every group early. So the CPU guesses.</p>
+  <p>It keeps a table of 128 entries, each with a small counter from 0 to 3. Every time a branch jumps, its counter goes up. Every time it doesn’t, the counter goes down. At 2 or 3 the guess is “it will jump”. A loop that has run a couple of times is guessed right until its last round.</p>
+  <p>The CPU then carries on along the guessed path in the same cycle. If the guess was wrong, the instructions after the branch are cancelled before they change anything, and the next cycle starts in the right place.</p>
+</section>
+
+<section id="results">
+  <h2>What it gains</h2>
+  <p>Two very different programs, in clock cycles:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Width</th><th class="num">256×256 multiply on the NPU</th><th class="num">Neural-network block, CPU alone</th></tr></thead>
+    <tbody>
+      <tr><td>Scalar</td><td class="num"><span data-fact="mm-scalar">26,523</span></td><td class="num"><span data-fact="vit-base-scalar">3,244,418,578</span></td></tr>
+      <tr><td>2</td><td class="num"><span data-fact="mm-w2">13,389</span></td><td class="num"><span data-fact="vit-base-w2">1,855,992,924</span></td></tr>
+      <tr><td>4</td><td class="num"><span data-fact="mm-w4">8,775</span></td><td class="num"><span data-fact="vit-base-w4">938,159,264</span></td></tr>
+      <tr><td>10</td><td class="num"><span data-fact="mm-w10">4,933</span></td><td class="num"><span data-fact="vit-base-w10">938,009,286</span></td></tr>
+    </tbody>
+  </table></div>
+  <p>The NPU program keeps gaining, up to <span data-fact="mm-x10">5.4×</span> at width 10. Its loop is a few independent steps: load one block, load another, multiply, move the addresses on. The whole job is 4096 block multiplies, so at width 10 the CPU starts nearly one per cycle.</p>
+  <p>The plain C program stops gaining at width 4. Its instructions mostly wait for each other, so the extra room stays empty.</p>
+  <p class="note"><strong>Lower bounds.</strong> The emulator charges one cycle per NPU instruction and nothing for waiting on memory, so a real machine would need more cycles in the first column.</p>
+</section>
+
+<section id="code">
+  <h2>In the code</h2>
+  <p>Six functions replace the five stages of the plain CPU, in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp"><code>32I/src/CPU.cpp</code></a>. Each works on the whole window:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/tests/basic/main.cpp#L83-L91">32I/tests/basic/main.cpp</a>, lines 83–91</figcaption>
+<pre data-src="32I/tests/basic/main.cpp" data-lines="83-91" tabindex="0">for (long long i = 0; i &lt; num_cycles; i++) {
+    cpu.fetch_n();
+    cpu.decode_all();
+    cpu.hazard_scan();
+    cpu.execute_m();
+    cpu.read_m();
+    cpu.writeback_m();
+    if (cpu.is_halted()) break; // program reached its `j _end` halt loop
+}</pre></figure>
+  <p><code>hazard_scan</code> holds the rules above. This is the first one, looking for a register that an earlier slot writes:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L1171-L1183">32I/src/CPU.cpp</a>, lines 1171–1183</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="1171-1183" tabindex="0">if (i &gt; 0) {
+    bool uses_rs1, uses_rs2;
+    reg_usage(fi.opcode, fi.funct3, uses_rs1, uses_rs2);
+    bool raw_hazard = false;
+    for (int j = 0; j &lt; i; j++) {
+        if (!windowRegWrite[j] || windowDecoded[j].rd == 0) continue;
+        uint8_t written_rd = windowDecoded[j].rd;
+        if ((uses_rs1 &amp;&amp; fi.rs1 == written_rd) || (uses_rs2 &amp;&amp; fi.rs2 == written_rd)) {
+            raw_hazard = true;
+            break;
+        }
+    }
+    if (raw_hazard) { issueCount = i; return; }</pre></figure>
+  <p>Guessing happens while fetching. If the counter says “jump”, the window simply continues at the branch’s target:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L1066-L1080">32I/src/CPU.cpp</a>, lines 1066–1080</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="1066-1080" tabindex="0">if (is_branch(opcode)) {
+    windowIsBranch[slot] = true;
+    size_t idx = btb_hash(fetch_pc);
+    const BTBEntry&amp; btb_entry = btb[idx];
+
+    if (btb_entry.valid &amp;&amp; btb_entry.state &gt;= 2) {
+        windowPredictedTaken[slot] = true;
+        windowPredictedTarget[slot] = btb_entry.target_pc;
+        fetch_pc = btb_entry.target_pc;
+    } else {
+        windowPredictedTaken[slot] = false;
+        windowPredictedTarget[slot] = fetch_pc + 4;
+        fetch_pc = fetch_pc + 4;
+    }
+    branch_seen_in_packet = true;</pre></figure>
+</section>
+
+<section id="limits">
+  <h2>What it leaves out</h2>
+  <ul>
+    <li>Every instruction still takes one cycle, so there are no long multiplies or slow loads to plan around.</li>
+    <li>A wrong guess costs only the rest of that group. A real pipelined chip would lose several cycles.</li>
+    <li>The port limits exist to model real hardware. The answers would be right without them.</li>
+  </ul>
+</section>
+
+<section id="tested">
+  <h2>How it is tested</h2>
+  <p>By running the same programs in both modes and comparing. The suites for the GPU, the NPU’s output stage, the cycle counter and the CRUDA legos repeat their programs at widths 1, 2, 4 and 10, and every answer must stay the same. The official RISC-V tests run in scalar mode only. See the <a href="tests.html">tests page</a>.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="npu.html">What the fast loop drives <span>The matrix unit</span></a>
+  <a href="../demo.html">Compare widths yourself <span>The emulator, in your browser</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

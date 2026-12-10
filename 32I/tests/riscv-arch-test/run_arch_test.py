@@ -64,6 +64,7 @@ HARNESS_SRCS = [
     os.path.join(PROJECT_ROOT, "src", "NPU_print.cpp"),
     os.path.join(PROJECT_ROOT, "src", "SIMT.cpp"),          # CPU.cpp's LAUNCH opcode
     os.path.join(PROJECT_ROOT, "src", "GridLauncher.cpp"),  # calls into the GPU
+    os.path.join(PROJECT_ROOT, "src", "Workforce.cpp"),
 ]
 HARNESS_BIN = os.path.join(BUILD_DIR, "arch_test_harness")
 

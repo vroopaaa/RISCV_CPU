@@ -1,0 +1,660 @@
+The commands of cruda.html and demo.html, run in a fresh clone at commit 8c548b6.
+
+$ sudo apt install g++ make git python3-numpy gcc-riscv64-unknown-elf
+(not run: needs administrator rights)
+
+$ git clone -b cuda_prototype https://github.com/vroopaaa/RISCV_CPU.git
+cd RISCV_CPU
+(not run: the checks already run in a fresh clone)
+
+$ riscv64-unknown-elf-gcc --version
+riscv64-unknown-elf-gcc (13.2.0-11ubuntu1+12) 13.2.0
+Copyright (C) 2023 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+(exit code 0, 0 s)
+
+$ scripts/emul 32I CRUDA/tests/vadd.c
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.OddVg2iMUd/prog.elf has a LOAD segment with RWX permissions
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: /tmp/tmp.OddVg2iMUd/prog.bin | Cycles: 400000000 | Mode: scalar
+[Loader] Loaded 456 bytes from /tmp/tmp.OddVg2iMUd/prog.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Program Output ---
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 43303
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffffc  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x0000600d  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000bb5  x14: 0x000003e8  x15: 0x0000600d  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+(exit code 0, 3 s)
+
+$ FLAGS="-march=rv32im -mabi=ilp32 -nostdlib -nostartfiles -ffreestanding"
+FLAGS="$FLAGS -I CRUDA/include -I 32I/tests/simt -I 32I/tests/npu"
+riscv64-unknown-elf-gcc $FLAGS -O2 -c 32I/tests/python/start.s first_net.c CRUDA/kernels/gemm.c CRUDA/kernels/print.c
+riscv64-unknown-elf-gcc $FLAGS -O0 -c CRUDA/kernels/softmax.c
+riscv64-unknown-elf-gcc $FLAGS -T CRUDA/link.ld -o first_net.elf start.o first_net.o gemm.o print.o softmax.o
+riscv64-unknown-elf-objcopy -O binary first_net.elf first_net.bin
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: first_net.elf has a LOAD segment with RWX permissions
+(exit code 0, 0 s)
+
+$ make -C 32I build/run_test
+32I/build/run_test first_net.bin 1000000
+make: Entering directory '/tmp/claude-1000/s/797007999331/scratchpad/clone/32I'
+mkdir -p build
+g++ -Wall -Wextra -Iinclude -g -std=c++11 -o build/run_test tests/basic/main.cpp tests/basic/loader.cpp src/CPU.cpp src/memory.cpp src/NPU.cpp src/NPU_print.cpp src/SIMT.cpp src/GridLauncher.cpp src/Workforce.cpp
+Test harness built! Run with: ./build/run_test
+make: Leaving directory '/tmp/claude-1000/s/797007999331/scratchpad/clone/32I'
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: first_net.bin | Cycles: 1000000 | Mode: scalar
+[Loader] Loaded 4692 bytes from first_net.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Program Output ---
+input 0:  class 0  80%  class 1   8%  class 2  10%
+input 1:  class 0   7%  class 1  85%  class 2   7%
+input 2:  class 0   8%  class 1   7%  class 2  84%
+input 3:  class 0  44%  class 1  39%  class 2  16%
+matrix multiply on the NPU: 142 cycles
+softmax on the GPU:         675 cycles
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 11489
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffff0  x3: 0x00000000  
+x4: 0x00000000  x5: 0x0000000a  x6: 0x03ffff0f  x7: 0x0000ffff  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x90000000  x13: 0x00000035  x14: 0x90000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0xfffffff0  x29: 0x00000000  x30: 0x00000000  x31: 0x03ffff0e  
+-----------------
+(exit code 0, 2 s)
+
+$ scripts/assemblyinstruction CRUDA/tests/vadd.c -trace
+
+/tmp/claude-1000/s/797007999331/scratchpad/clone/CRUDA/tests/vadd.o:     file format elf32-littleriscv
+
+
+Disassembly of section .text:
+
+00000000 <vadd>:
+   0:	fd010113          	addi	sp,sp,-48
+   4:	02812623          	sw	s0,44(sp)
+   8:	03010413          	addi	s0,sp,48
+   c:	fca42e23          	sw	a0,-36(s0)
+  10:	fdc42783          	lw	a5,-36(s0)
+  14:	fef42623          	sw	a5,-20(s0)
+  18:	080077ab          	.insn	4, 0x080077ab
+  1c:	fef42223          	sw	a5,-28(s0)
+  20:	fe442783          	lw	a5,-28(s0)
+  24:	fef42423          	sw	a5,-24(s0)
+  28:	fec42783          	lw	a5,-20(s0)
+  2c:	0007a703          	lw	a4,0(a5)
+  30:	fe842783          	lw	a5,-24(s0)
+  34:	00279793          	slli	a5,a5,0x2
+  38:	00f707b3          	add	a5,a4,a5
+  3c:	0007a683          	lw	a3,0(a5)
+  40:	fec42783          	lw	a5,-20(s0)
+  44:	0047a703          	lw	a4,4(a5)
+  48:	fe842783          	lw	a5,-24(s0)
+  4c:	00279793          	slli	a5,a5,0x2
+  50:	00f707b3          	add	a5,a4,a5
+  54:	0007a703          	lw	a4,0(a5)
+  58:	fec42783          	lw	a5,-20(s0)
+  5c:	0087a603          	lw	a2,8(a5)
+  60:	fe842783          	lw	a5,-24(s0)
+  64:	00279793          	slli	a5,a5,0x2
+  68:	00f607b3          	add	a5,a2,a5
+  6c:	00e68733          	add	a4,a3,a4
+  70:	00e7a023          	sw	a4,0(a5)
+  74:	00000013          	nop
+  78:	02c12403          	lw	s0,44(sp)
+  7c:	03010113          	addi	sp,sp,48
+  80:	00008067          	ret
+
+00000084 <main>:
+  84:	fd010113          	addi	sp,sp,-48
+  88:	02812623          	sw	s0,44(sp)
+  8c:	03010413          	addi	s0,sp,48
+  90:	fe042623          	sw	zero,-20(s0)
+  94:	04c0006f          	j	e0 <.L4>
+
+00000098 <.L5>:
+  98:	000007b7          	lui	a5,0x0
+  9c:	00078713          	mv	a4,a5
+  a0:	fec42783          	lw	a5,-20(s0)
+  a4:	00279793          	slli	a5,a5,0x2
+  a8:	00f707b3          	add	a5,a4,a5
+  ac:	fec42703          	lw	a4,-20(s0)
+  b0:	00e7a023          	sw	a4,0(a5) # 0 <vadd>
+  b4:	fec42783          	lw	a5,-20(s0)
+  b8:	00179713          	slli	a4,a5,0x1
+  bc:	000007b7          	lui	a5,0x0
+  c0:	00078693          	mv	a3,a5
+  c4:	fec42783          	lw	a5,-20(s0)
+  c8:	00279793          	slli	a5,a5,0x2
+  cc:	00f687b3          	add	a5,a3,a5
+  d0:	00e7a023          	sw	a4,0(a5) # 0 <vadd>
+  d4:	fec42783          	lw	a5,-20(s0)
+  d8:	00178793          	addi	a5,a5,1
+  dc:	fef42623          	sw	a5,-20(s0)
+
+000000e0 <.L4>:
+  e0:	fec42703          	lw	a4,-20(s0)
+  e4:	3e700793          	li	a5,999
+  e8:	fae7d8e3          	bge	a5,a4,98 <.L5>
+  ec:	000007b7          	lui	a5,0x0
+  f0:	00078793          	mv	a5,a5
+  f4:	fef42023          	sw	a5,-32(s0)
+  f8:	3e800793          	li	a5,1000
+  fc:	fcf42e23          	sw	a5,-36(s0)
+ 100:	000007b7          	lui	a5,0x0
+ 104:	00078793          	mv	a5,a5
+ 108:	fcf42c23          	sw	a5,-40(s0)
+ 10c:	fd842503          	lw	a0,-40(s0)
+ 110:	fe042783          	lw	a5,-32(s0)
+ 114:	fdc42703          	lw	a4,-36(s0)
+ 118:	00e7905b          	.insn	4, 0x00e7905b
+ 11c:	00000013          	nop
+ 120:	fe042423          	sw	zero,-24(s0)
+ 124:	fe042223          	sw	zero,-28(s0)
+ 128:	0540006f          	j	17c <.L6>
+
+0000012c <.L7>:
+ 12c:	000007b7          	lui	a5,0x0
+ 130:	00078713          	mv	a4,a5
+ 134:	fe442783          	lw	a5,-28(s0)
+ 138:	00279793          	slli	a5,a5,0x2
+ 13c:	00f707b3          	add	a5,a4,a5
+ 140:	0007a683          	lw	a3,0(a5) # 0 <vadd>
+ 144:	fe442703          	lw	a4,-28(s0)
+ 148:	00070793          	mv	a5,a4
+ 14c:	00179793          	slli	a5,a5,0x1
+ 150:	00e787b3          	add	a5,a5,a4
+ 154:	40f687b3          	sub	a5,a3,a5
+ 158:	0017b793          	seqz	a5,a5
+ 15c:	0ff7f793          	zext.b	a5,a5
+ 160:	00078713          	mv	a4,a5
+ 164:	fe842783          	lw	a5,-24(s0)
+ 168:	00e787b3          	add	a5,a5,a4
+ 16c:	fef42423          	sw	a5,-24(s0)
+ 170:	fe442783          	lw	a5,-28(s0)
+ 174:	00178793          	addi	a5,a5,1
+ 178:	fef42223          	sw	a5,-28(s0)
+
+0000017c <.L6>:
+ 17c:	fe442703          	lw	a4,-28(s0)
+ 180:	3e700793          	li	a5,999
+ 184:	fae7d4e3          	bge	a5,a4,12c <.L7>
+ 188:	fe842703          	lw	a4,-24(s0)
+ 18c:	3e800793          	li	a5,1000
+ 190:	00f71863          	bne	a4,a5,1a0 <.L8>
+ 194:	000067b7          	lui	a5,0x6
+ 198:	00d78793          	addi	a5,a5,13 # 600d <c+0x40cd>
+ 19c:	00c0006f          	j	1a8 <.L10>
+
+000001a0 <.L8>:
+ 1a0:	000017b7          	lui	a5,0x1
+ 1a4:	bad78793          	addi	a5,a5,-1107 # bad <.L10+0xa05>
+
+000001a8 <.L10>:
+ 1a8:	00078513          	mv	a0,a5
+ 1ac:	02c12403          	lw	s0,44(sp)
+ 1b0:	03010113          	addi	sp,sp,48
+ 1b4:	00008067          	ret
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.jOuPyw3YeG/prog.elf has a LOAD segment with RWX permissions
+Traced 43039 instructions to /tmp/claude-1000/s/797007999331/scratchpad/clone/vadd.trace.txt (halted normally)
+(exit code 0, 3 s)
+
+$ python3 CRUDA/models/sparse_vit_det/run_vit.py -v
+(not run: run from demo.html's copy of the same command)
+
+$ python3 CRUDA/run_nn_tests.py --lego softmax
+PASS  softmax: one element  (cycles: scalar 308, w1 308, w2 275, w4 268, w10 267)
+PASS  softmax: one column  (cycles: scalar 308, w1 308, w2 275, w4 268, w10 267)
+PASS  softmax: one row  (cycles: scalar 2,993, w1 2,993, w2 2,960, w4 2,953, w10 2,952)
+PASS  softmax: edges  (cycles: scalar 6,036, w1 6,036, w2 6,003, w4 5,996, w10 5,995)
+PASS  softmax: partial block  (cycles: scalar 3,709, w1 3,709, w2 3,676, w4 3,669, w10 3,668)
+PASS  softmax: exactly one block  (cycles: scalar 2,993, w1 2,993, w2 2,960, w4 2,953, w10 2,952)
+PASS  softmax: many blocks  (cycles: scalar 10,941, w1 10,941, w2 10,908, w4 10,901, w10 10,900)
+PASS  softmax: long rows  (cycles: scalar 716,130, w1 716,130, w2 716,096, w4 716,089, w10 716,088)
+PASS  softmax: exp table  (cycles: scalar 11,585, w1 11,585, w2 11,552, w4 11,545, w10 11,544)
+PASS  softmax: ties  (cycles: scalar 5,499, w1 5,499, w2 5,466, w4 5,459, w10 5,458)
+PASS  softmax: uniform rows  (cycles: scalar 666, w1 666, w2 633, w4 626, w10 625)
+PASS  softmax: full range  (cycles: scalar 2,993, w1 2,993, w2 2,960, w4 2,953, w10 2,952)
+PASS  softmax: all negative  (cycles: scalar 5,499, w1 5,499, w2 5,466, w4 5,459, w10 5,458)
+PASS  softmax: largest sums  (cycles: scalar 716,130, w1 716,130, w2 716,096, w4 716,089, w10 716,088)
+PASS  softmax: views  (cycles: scalar 7,290, w1 7,290, w2 7,256, w4 7,249, w10 7,248)
+PASS  softmax: in place  (cycles: scalar 7,291, w1 7,291, w2 7,257, w4 7,249, w10 7,248)
+PASS  softmax: invalid: rows = 0  (cycles: scalar 31, w1 31, w2 21, w4 18, w10 17)
+PASS  softmax: invalid: cols = 0  (cycles: scalar 33, w1 33, w2 22, w4 19, w10 18)
+PASS  softmax: invalid: cols = 65536  (cycles: scalar 36, w1 36, w2 24, w4 19, w10 18)
+PASS  softmax: invalid: table NULL  (cycles: scalar 42, w1 42, w2 28, w4 23, w10 22)
+PASS  softmax: invalid: table[0] = 0  (cycles: scalar 45, w1 45, w2 31, w4 26, w10 25)
+PASS  softmax: invalid: ldt_x too small  (cycles: scalar 52, w1 52, w2 37, w4 32, w10 31)
+PASS  softmax: invalid: X == Y, different ldt  (cycles: scalar 61, w1 61, w2 43, w4 35, w10 34)
+
+23 passed, 0 failed
+ALL TESTS PASSED
+(exit code 0, 7 s)
+
+$ scripts/emul 32I 32I/tests/python/c_tests/fib_test.c
+scripts/emul 32I CRUDA/tests/vadd.c
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: /tmp/tmp.Dg4UKg74hd/prog.bin | Cycles: 400000000 | Mode: scalar
+[Loader] Loaded 228 bytes from /tmp/tmp.Dg4UKg74hd/prog.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Program Output ---
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 186
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffffc  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000037  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x0000000a  x15: 0x00000037  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.yjmYtSAIgB/prog.elf has a LOAD segment with RWX permissions
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: /tmp/tmp.yjmYtSAIgB/prog.bin | Cycles: 400000000 | Mode: scalar
+[Loader] Loaded 456 bytes from /tmp/tmp.yjmYtSAIgB/prog.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Program Output ---
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 43303
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffffc  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x0000600d  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000bb5  x14: 0x000003e8  x15: 0x0000600d  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+(exit code 0, 6 s)
+
+$ scripts/emul 32I npu_matmul.c -O2
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.fD0my1WppM/prog.elf has a LOAD segment with RWX permissions
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: /tmp/tmp.fD0my1WppM/prog.bin | Cycles: 400000000 | Mode: scalar
+[Loader] Loaded 919 bytes from /tmp/tmp.fD0my1WppM/prog.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Program Output ---
+16 x 16 multiply on the CPU: 30555 cycles
+16 x 16 multiply on the NPU: 22 cycles
+256 of 256 results match
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 36239
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffffc  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x000009a8  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x0000600d  x11: 0x000008d8  
+x12: 0xffffff34  x13: 0x90000000  x14: 0x00000000  x15: 0x00000100  
+x16: 0x000008d8  x17: 0x00000498  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000898  x29: 0x00000998  x30: 0x00000498  x31: 0x00000498  
+-----------------
+(exit code 0, 3 s)
+
+$ scripts/emul 32I CRUDA/tests/vadd.c -mode superscalar -n 4
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.rcfo6nZsxa/prog.elf has a LOAD segment with RWX permissions
+Starting RISC-V CPU Emulator - Compiled C Program Test...
+Loading: /tmp/tmp.rcfo6nZsxa/prog.bin | Cycles: 400000000 | Mode: superscalar
+[Loader] Loaded 456 bytes from /tmp/tmp.rcfo6nZsxa/prog.bin into memory at 0x0
+
+--- Initial State ---
+--- CPU State ---
+PC: 0x00000000
+Cycles: 0
+x0: 0x00000000  x1: 0x00000000  x2: 0x00000000  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x00000000  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000000  x14: 0x00000000  x15: 0x00000000  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+Superscalar issue width: 4
+
+--- Program Output ---
+
+--- Final State ---
+--- CPU State ---
+PC: 0x0000000c
+Cycles: 27289
+x0: 0x00000000  x1: 0x0000000c  x2: 0x03fffffc  x3: 0x00000000  
+x4: 0x00000000  x5: 0x00000000  x6: 0x00000000  x7: 0x00000000  
+x8: 0x00000000  x9: 0x00000000  x10: 0x0000600d  x11: 0x00000000  
+x12: 0x00000000  x13: 0x00000bb5  x14: 0x000003e8  x15: 0x0000600d  
+x16: 0x00000000  x17: 0x00000000  x18: 0x00000000  x19: 0x00000000  
+x20: 0x00000000  x21: 0x00000000  x22: 0x00000000  x23: 0x00000000  
+x24: 0x00000000  x25: 0x00000000  x26: 0x00000000  x27: 0x00000000  
+x28: 0x00000000  x29: 0x00000000  x30: 0x00000000  x31: 0x00000000  
+-----------------
+
+--- Memory Dump ---
+(exit code 0, 3 s)
+
+$ scripts/assemblyinstruction CRUDA/tests/vadd.c -trace
+
+/tmp/claude-1000/s/797007999331/scratchpad/clone/CRUDA/tests/vadd.o:     file format elf32-littleriscv
+
+
+Disassembly of section .text:
+
+00000000 <vadd>:
+   0:	fd010113          	addi	sp,sp,-48
+   4:	02812623          	sw	s0,44(sp)
+   8:	03010413          	addi	s0,sp,48
+   c:	fca42e23          	sw	a0,-36(s0)
+  10:	fdc42783          	lw	a5,-36(s0)
+  14:	fef42623          	sw	a5,-20(s0)
+  18:	080077ab          	.insn	4, 0x080077ab
+  1c:	fef42223          	sw	a5,-28(s0)
+  20:	fe442783          	lw	a5,-28(s0)
+  24:	fef42423          	sw	a5,-24(s0)
+  28:	fec42783          	lw	a5,-20(s0)
+  2c:	0007a703          	lw	a4,0(a5)
+  30:	fe842783          	lw	a5,-24(s0)
+  34:	00279793          	slli	a5,a5,0x2
+  38:	00f707b3          	add	a5,a4,a5
+  3c:	0007a683          	lw	a3,0(a5)
+  40:	fec42783          	lw	a5,-20(s0)
+  44:	0047a703          	lw	a4,4(a5)
+  48:	fe842783          	lw	a5,-24(s0)
+  4c:	00279793          	slli	a5,a5,0x2
+  50:	00f707b3          	add	a5,a4,a5
+  54:	0007a703          	lw	a4,0(a5)
+  58:	fec42783          	lw	a5,-20(s0)
+  5c:	0087a603          	lw	a2,8(a5)
+  60:	fe842783          	lw	a5,-24(s0)
+  64:	00279793          	slli	a5,a5,0x2
+  68:	00f607b3          	add	a5,a2,a5
+  6c:	00e68733          	add	a4,a3,a4
+  70:	00e7a023          	sw	a4,0(a5)
+  74:	00000013          	nop
+  78:	02c12403          	lw	s0,44(sp)
+  7c:	03010113          	addi	sp,sp,48
+  80:	00008067          	ret
+
+00000084 <main>:
+  84:	fd010113          	addi	sp,sp,-48
+  88:	02812623          	sw	s0,44(sp)
+  8c:	03010413          	addi	s0,sp,48
+  90:	fe042623          	sw	zero,-20(s0)
+  94:	04c0006f          	j	e0 <.L4>
+
+00000098 <.L5>:
+  98:	000007b7          	lui	a5,0x0
+  9c:	00078713          	mv	a4,a5
+  a0:	fec42783          	lw	a5,-20(s0)
+  a4:	00279793          	slli	a5,a5,0x2
+  a8:	00f707b3          	add	a5,a4,a5
+  ac:	fec42703          	lw	a4,-20(s0)
+  b0:	00e7a023          	sw	a4,0(a5) # 0 <vadd>
+  b4:	fec42783          	lw	a5,-20(s0)
+  b8:	00179713          	slli	a4,a5,0x1
+  bc:	000007b7          	lui	a5,0x0
+  c0:	00078693          	mv	a3,a5
+  c4:	fec42783          	lw	a5,-20(s0)
+  c8:	00279793          	slli	a5,a5,0x2
+  cc:	00f687b3          	add	a5,a3,a5
+  d0:	00e7a023          	sw	a4,0(a5) # 0 <vadd>
+  d4:	fec42783          	lw	a5,-20(s0)
+  d8:	00178793          	addi	a5,a5,1
+  dc:	fef42623          	sw	a5,-20(s0)
+
+000000e0 <.L4>:
+  e0:	fec42703          	lw	a4,-20(s0)
+  e4:	3e700793          	li	a5,999
+  e8:	fae7d8e3          	bge	a5,a4,98 <.L5>
+  ec:	000007b7          	lui	a5,0x0
+  f0:	00078793          	mv	a5,a5
+  f4:	fef42023          	sw	a5,-32(s0)
+  f8:	3e800793          	li	a5,1000
+  fc:	fcf42e23          	sw	a5,-36(s0)
+ 100:	000007b7          	lui	a5,0x0
+ 104:	00078793          	mv	a5,a5
+ 108:	fcf42c23          	sw	a5,-40(s0)
+ 10c:	fd842503          	lw	a0,-40(s0)
+ 110:	fe042783          	lw	a5,-32(s0)
+ 114:	fdc42703          	lw	a4,-36(s0)
+ 118:	00e7905b          	.insn	4, 0x00e7905b
+ 11c:	00000013          	nop
+ 120:	fe042423          	sw	zero,-24(s0)
+ 124:	fe042223          	sw	zero,-28(s0)
+ 128:	0540006f          	j	17c <.L6>
+
+0000012c <.L7>:
+ 12c:	000007b7          	lui	a5,0x0
+ 130:	00078713          	mv	a4,a5
+ 134:	fe442783          	lw	a5,-28(s0)
+ 138:	00279793          	slli	a5,a5,0x2
+ 13c:	00f707b3          	add	a5,a4,a5
+ 140:	0007a683          	lw	a3,0(a5) # 0 <vadd>
+ 144:	fe442703          	lw	a4,-28(s0)
+ 148:	00070793          	mv	a5,a4
+ 14c:	00179793          	slli	a5,a5,0x1
+ 150:	00e787b3          	add	a5,a5,a4
+ 154:	40f687b3          	sub	a5,a3,a5
+ 158:	0017b793          	seqz	a5,a5
+ 15c:	0ff7f793          	zext.b	a5,a5
+ 160:	00078713          	mv	a4,a5
+ 164:	fe842783          	lw	a5,-24(s0)
+ 168:	00e787b3          	add	a5,a5,a4
+ 16c:	fef42423          	sw	a5,-24(s0)
+ 170:	fe442783          	lw	a5,-28(s0)
+ 174:	00178793          	addi	a5,a5,1
+ 178:	fef42223          	sw	a5,-28(s0)
+
+0000017c <.L6>:
+ 17c:	fe442703          	lw	a4,-28(s0)
+ 180:	3e700793          	li	a5,999
+ 184:	fae7d4e3          	bge	a5,a4,12c <.L7>
+ 188:	fe842703          	lw	a4,-24(s0)
+ 18c:	3e800793          	li	a5,1000
+ 190:	00f71863          	bne	a4,a5,1a0 <.L8>
+ 194:	000067b7          	lui	a5,0x6
+ 198:	00d78793          	addi	a5,a5,13 # 600d <c+0x40cd>
+ 19c:	00c0006f          	j	1a8 <.L10>
+
+000001a0 <.L8>:
+ 1a0:	000017b7          	lui	a5,0x1
+ 1a4:	bad78793          	addi	a5,a5,-1107 # bad <.L10+0xa05>
+
+000001a8 <.L10>:
+ 1a8:	00078513          	mv	a0,a5
+ 1ac:	02c12403          	lw	s0,44(sp)
+ 1b0:	03010113          	addi	sp,sp,48
+ 1b4:	00008067          	ret
+/usr/lib/gcc/riscv64-unknown-elf/13.2.0/../../../riscv64-unknown-elf/bin/ld: warning: /tmp/tmp.I7gFE1zvuz/prog.elf has a LOAD segment with RWX permissions
+Traced 43039 instructions to /tmp/claude-1000/s/797007999331/scratchpad/clone/vadd.trace.txt (halted normally)
+(exit code 0, 3 s)
+
+$ python3 CRUDA/models/sparse_vit_det/run_vit.py -v
+baseline | vit_baseline.c: host CPU only, 8 batch(es), 256 x 384 input
+cruda    | vit.c: CRUDA (NPU + GPU), 8 batch(es), 256 x 384 input
+baseline | step  1  layernorm1     2680093 cycles
+cruda    | step  1  layernorm1      148372 cycles
+cruda    | step  2  qkv             213167 cycles
+cruda    | step  3  scores           14742 cycles
+cruda    | step  4  softmax          69279 cycles
+cruda    | step  5  pv               19228 cycles
+cruda    | step  6  proj             71135 cycles
+cruda    | step  7  residual1       123858 cycles
+cruda    | step  8  layernorm2      148373 cycles
+cruda    | step  9  fc1             284182 cycles
+cruda    | step 10  gelu            255084 cycles
+cruda    | step 11  fc2             264670 cycles
+cruda    | step 12  residual2       123855 cycles
+cruda    | done: 1735945 cycles in the model, returning 0
+baseline | step  2  qkv          796853382 cycles
+baseline | step  3  scores        25816062 cycles
+baseline | step  4  softmax        1244194 cycles
+baseline | step  5  pv            23404430 cycles
+baseline | step  6  proj         265618989 cycles
+baseline | step  7  residual1       983063 cycles
+baseline | step  8  layernorm2     2680040 cycles
+baseline | step  9  fc1         1062470478 cycles
+baseline | step 10  gelu           2752533 cycles
+baseline | step 11  fc2         1058342427 cycles
+baseline | step 12  residual2      1572887 cycles
+baseline | done: 3244418578 cycles in the model
+output 256 x 384; cycles:
+
+mode    step              baseline       CRUDA  speedup
+scalar  layernorm1       2,680,093     148,372    18.1x
+        qkv            796,853,382     213,167  3738.2x
+        scores          25,816,062      14,742  1751.2x
+        softmax          1,244,194      69,279    18.0x
+        pv              23,404,430      19,228  1217.2x
+        proj           265,618,989      71,135  3734.0x
+        residual1          983,063     123,858     7.9x
+        layernorm2       2,680,040     148,373    18.1x
+        fc1          1,062,470,478     284,182  3738.7x
+        gelu             2,752,533     255,084    10.8x
+        fc2          1,058,342,427     264,670  3998.7x
+        residual2        1,572,887     123,855    12.7x
+        model        3,244,418,578   1,735,945  1869.0x
+        program      3,244,438,101   1,754,229  1849.5x
+
+w2      layernorm1       1,665,438     148,325    11.2x
+        qkv            455,344,784     106,706  4267.3x
+        scores          16,128,283       7,886  2045.2x
+        softmax            895,594      69,240    12.9x
+        pv              13,374,156      10,291  1299.6x
+        proj           151,782,171      35,614  4261.9x
+        residual1          589,840     123,784     4.8x
+        layernorm2       1,665,370     148,325    11.2x
+        fc1            607,126,054     142,248  4268.1x
+        gelu             1,572,878     255,045     6.2x
+        fc2            604,766,997     132,383  4568.3x
+        residual2        1,081,359     123,783     8.7x
+        model        1,855,992,924   1,303,630  1423.7x
+        program      1,856,004,107   1,314,389  1412.1x
+
+w4      layernorm1       1,434,560     148,314     9.7x
+        qkv            228,557,732      61,534  3714.3x
+        scores          12,931,825       4,842  2670.8x
+        softmax            750,279      69,231    10.8x
+        pv               6,984,388       6,325  1104.3x
+        proj            76,186,387      20,540  3709.2x
+        residual1          491,531     123,767     4.0x
+        layernorm2       1,434,257     148,314     9.7x
+        fc1            304,743,394      82,030  3715.0x
+        gelu             1,179,660     255,035     4.6x
+        fc2            302,678,805      75,838  3991.1x
+        residual2          786,446     123,766     6.4x
+        model          938,159,264   1,119,536   838.0x
+        program        938,167,493   1,127,577   832.0x
+
+w10     layernorm1       1,432,474     148,312     9.7x
+        qkv            228,557,730      34,962  6537.3x
+        scores          12,931,823       3,795  3407.6x
+        softmax            702,647      69,230    10.1x
+        pv               6,984,380       5,412  1290.5x
+        proj            76,186,385      11,677  6524.5x
+        residual1          393,228     123,760     3.2x
+        layernorm2       1,432,319     148,312     9.7x
+        fc1            304,743,392      46,600  6539.6x
+        gelu             1,179,660     255,034     4.6x
+        fc2            302,678,803      39,327  7696.5x
+        residual2          786,445     123,759     6.4x
+        model          938,009,286   1,010,180   928.6x
+        program        938,016,767   1,017,592   921.8x
+
+OUTPUTS MATCH
+(exit code 0, 489 s)

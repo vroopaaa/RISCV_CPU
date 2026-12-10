@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The RSVP codebase, part by part</title>
+<meta name="description" content="A map of the RSVP repository: what is in each folder, how one instruction travels through the emulator, and where to read about the CPU, superscalar mode, NPU, GPU and tests.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="page">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html" aria-current="page">Overview</a><a href="cpu.html">CPU</a><a href="superscalar.html">Superscalar</a><a href="npu.html">NPU</a><a href="gpu.html">GPU</a><a href="tests.html">Tests</a></nav>
+<h1>The codebase</h1>
+<p class="lead">The machine and its library are under four thousand lines of C++ and C, with a lot of tests around them. This page is the map. Each part then has its own page, with the code.</p>
+
+<section id="map">
+  <h2>What is in the repository</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Folder</th><th>What is in it</th></tr></thead>
+    <tbody>
+      <tr><td><code>32I/</code></td><td>The emulator: CPU, superscalar mode, NPU and GPU. <code>include/</code> and <code>src/</code> hold the machine, <code>tests/</code> holds its tests.</td></tr>
+      <tr><td><code>CRUDA/</code></td><td>The library of neural-network building blocks, and the first model built from them.</td></tr>
+      <tr><td><code>32IV/</code></td><td>A second copy of the CPU that is gaining vector instructions. <a href="#vector">Not finished</a>.</td></tr>
+      <tr><td><code>scripts/</code></td><td><code>emul</code> runs a C file on the emulator. <code>assemblyinstruction</code> lists or traces its instructions.</td></tr>
+      <tr><td><code>simulation/</code></td><td>The Python model of the GPU that was written and checked before the C++ one.</td></tr>
+      <tr><td><code>docs/</code></td><td>Design notes, with the reasons and the dead ends.</td></tr>
+      <tr><td><code>ips/</code>, <code>experiments/</code></td><td>Notes and a separate image-sampling experiment. The emulator doesn’t use them.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Everything on these pages refers to one commit, <a href="https://github.com/vroopaaa/RISCV_CPU/tree/8c548b6"><code>8c548b6</code></a>, so the line numbers stay right.</p>
+</section>
+
+<section id="instruction">
+  <h2>The life of one instruction</h2>
+  <p>A program is a list of 32-bit numbers in memory, and each number is one instruction. Take <code>addi a0, a0, 5</code>, which adds 5 to the register called <code>a0</code>. In memory it is the number <code>0x00550513</code>. A register is one of the CPU’s 32 small, fast storage slots.</p>
+  <p>The emulator carries it through five functions, always in this order:</p>
+  <ol class="steps">
+    <li><b>fetch</b> reads the number at the address in <code>pc</code>, the program counter, and assumes the next instruction is 4 bytes further on.</li>
+    <li><b>decode</b> cuts the number into fields. The lowest 7 bits, <code>0x13</code>, say “arithmetic with a constant”. Other bits say which register to read, which to write, and that the constant is 5.</li>
+    <li><b>execute</b> does the sum: the value of <code>a0</code> plus 5.</li>
+    <li><b>read</b> is for instructions that touch memory. This one doesn’t, so nothing happens.</li>
+    <li><b>writeback</b> stores the sum in <code>a0</code>, moves <code>pc</code> on, and adds one to the cycle counter.</li>
+  </ol>
+  <p>This loop, from the test harness, is the whole machine:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/tests/basic/main.cpp#L93-L100">32I/tests/basic/main.cpp</a>, lines 93–100</figcaption>
+<pre data-src="32I/tests/basic/main.cpp" data-lines="93-100" tabindex="0">for (long long i = 0; i &lt; num_cycles; i++) {
+    cpu.fetch();
+    cpu.decode();
+    cpu.execute();
+    cpu.read();
+    cpu.writeback();
+    if (cpu.is_halted()) break; // program reached its `j _end` halt loop
+}</pre></figure>
+  <p>The NPU and GPU hang off the same loop. Their instructions are decoded like any other, and do their work in the read stage.</p>
+</section>
+
+<section id="parts">
+  <h2>Pick a part</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Part</th><th>Main files</th><th>In one line</th></tr></thead>
+    <tbody>
+      <tr><td><a href="cpu.html">CPU</a></td><td><code>CPU.h</code>, <code>CPU.cpp</code>, <code>memory.cpp</code></td><td>The processor itself, one instruction per cycle.</td></tr>
+      <tr><td><a href="superscalar.html">Superscalar mode</a></td><td><code>CPU.cpp</code>, from <code>decode_one</code> down</td><td>The same CPU, running up to ten instructions per cycle.</td></tr>
+      <tr><td><a href="npu.html">NPU</a></td><td><code>NPU.h</code>, <code>NPU.cpp</code></td><td>Multiplies 16×16 blocks of numbers.</td></tr>
+      <tr><td><a href="gpu.html">GPU</a></td><td><code>SIMT.cpp</code>, <code>GridLauncher.cpp</code>, <code>Workforce.cpp</code></td><td>Runs one small program on many values at once.</td></tr>
+      <tr><td><a href="tests.html">Tests</a></td><td><code>32I/tests/</code>, <code>CRUDA/run_nn_tests.py</code></td><td>How we know the answers are right.</td></tr>
+      <tr><td><a href="../cruda.html">CRUDA</a></td><td><code>nn.h</code>, <code>CRUDA/kernels/</code></td><td>The building blocks for neural networks, and how to use them.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="vector">
+  <h2>In progress: vector instructions</h2>
+  <p>RISC-V has an optional set of vector instructions, which work on a whole row of numbers at a time. <code>32IV/</code> is a copy of the CPU where these are being added, in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32IV/src/CPU_Vector.cpp"><code>32IV/src/CPU_Vector.cpp</code></a>.</p>
+  <ul>
+    <li><b>Works today:</b> setting the vector length and element size (<code>vsetvli</code> and its relatives), and vector loads and stores: one after another, with a fixed gap, or from a list of positions, with masking. There are no automated tests for them yet.</li>
+    <li><b>Not done:</b> vector arithmetic, so it can move vectors but not add them yet. Mask loads and stores, grouped registers (LMUL above 1) and elements wider than 64 bits are also missing.</li>
+  </ul>
+  <p>The superscalar mode, the NPU and the GPU exist only in <code>32I/</code>.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="cpu.html">Start with the CPU <span>State, stages and memory</span></a>
+  <a href="../demo.html">Watch it run <span>The emulator, in your browser</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSVP timeline</title>
+<meta name="description" content="How RSVP was built, from the first instruction in July 2026 to a neural-network block in December 2026, with the reasons, the numbers and the bugs along the way.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="index.html">Home</a></li>
+    <li><a href="about.html">About</a></li>
+    <li><a href="architecture.html">Architecture</a></li>
+    <li><a href="code/index.html">Code</a></li>
+    <li><a href="cruda.html">CRUDA</a></li>
+    <li><a href="demo.html">Demo</a></li>
+    <li><a href="timeline.html" aria-current="page">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<h1>How it got here</h1>
+<p class="lead">From one working instruction to a neural-network block in four and a half months.</p>
+<p id="dates-note" class="quiet">The dates are those of the commits, when work was saved to the repository. Some of it was done in the weeks before.</p>
+
+<ol id="timeline" class="timeline">
+  <li data-commit="1e7cd64" class="cpu"><time datetime="2026-07-30">30 July 2026</time>
+    <h2>The first instruction runs</h2>
+    <p>Four days after the project began, the CPU could fetch, decode and carry out an <code>ADDI</code>, which adds a constant to a register. Multiply and divide followed the next day.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/1e7cd64">Commit 1e7cd64</a></p></li>
+
+  <li data-commit="ddcf209" class="cpu"><time datetime="2026-08-02">2 August 2026</time>
+    <h2>Every answer gets checked</h2>
+    <p>A Python script compiles each C program twice, for a normal computer and for RSVP, and compares the answers. Nearly every test since then works the same way.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/ddcf209">Commit ddcf209</a></p></li>
+
+  <li data-commit="4ccbb8d" class="side"><time datetime="2026-08-06">6 August 2026</time>
+    <h2>Vector instructions begin</h2>
+    <p>A second copy of the CPU starts to learn RISC-V’s vector instructions. Setting the vector length works, and so do loads and stores. Vector arithmetic is <a href="code/index.html#vector">still to do</a>.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/4ccbb8d">Commit 4ccbb8d</a></p></li>
+
+  <li data-commit="1649ce9" class="cpu"><time datetime="2026-08-10">10 August 2026</time>
+    <h2>The official tests</h2>
+    <p>The RISC-V community’s own test files were added, with QEMU, a widely used emulator, giving the right answers. The same day the C programs were also run at every GCC optimisation level.</p>
+    <p class="proof">47 test files. <a href="https://github.com/vroopaaa/RISCV_CPU/commit/1649ce9">Commit 1649ce9</a></p></li>
+
+  <li data-commit="44b0644" class="npu"><time datetime="2026-08-30">30 August 2026</time>
+    <h2>The matrix unit</h2>
+    <p>The <a href="code/npu.html">NPU</a> arrives. It multiplies two 16×16 blocks of numbers as one operation. A random 256×256 multiply is checked against Python, number by number.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/44b0644">Commit 44b0644</a></p></li>
+
+  <li data-commit="b867ff6" class="cpu"><time datetime="2026-09-08">8 September 2026</time>
+    <h2>Several instructions per cycle</h2>
+    <p>The NPU was now fast enough to be kept waiting by the CPU. <a href="code/superscalar.html">Superscalar mode</a> runs neighbouring instructions together when that is safe.</p>
+    <p>The first version stopped helping at about 9000 cycles for a 256×256 multiply, however wide it was made. Every loop ends in a branch, and the CPU waited there. Unrolling the loop by hand barely helped. Guessing the branch did.</p>
+    <p class="proof">The same multiply now takes <span data-fact="mm-w10">4,933</span> cycles at up to ten instructions per cycle, <span data-fact="mm-x10">5.4×</span> faster than one at a time. <a href="https://github.com/vroopaaa/RISCV_CPU/commit/b867ff6">Commit b867ff6</a></p></li>
+
+  <li data-commit="ce04c55" class="npu"><time datetime="2026-10-05">5 October 2026</time>
+    <h2>Smaller numbers</h2>
+    <p>The NPU’s inputs shrink from 32 bits to 8, the size neural networks are often run at. Sums stay at 32 bits so nothing overflows. A tile now takes a quarter of the space.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/ce04c55">Commit ce04c55</a></p></li>
+
+  <li data-commit="e42414a" class="gpu"><time datetime="2026-10-06">6 October 2026</time>
+    <h2>The GPU</h2>
+    <p>Neural networks aren’t only multiplication, and the NPU can do nothing else. The <a href="code/gpu.html">GPU</a> runs ordinary C functions on many values at once. It was first built as a small Python model, to get the rules right before writing C++.</p>
+    <p>The first compiled GPU program gave one right answer out of four. Its four copies were sharing one piece of scratch memory and overwriting each other’s variables. Each copy has had its own 1 KB ever since. By the next day the CPU could start GPU programs with a single LAUNCH instruction.</p>
+    <p class="proof">4 cores, up to 512 copies of a program at once. <a href="https://github.com/vroopaaa/RISCV_CPU/commit/e42414a">Commit e42414a</a></p></li>
+
+  <li data-commit="431770b" class="cruda"><time datetime="2026-10-21">21 October 2026</time>
+    <h2>The first building block</h2>
+    <p><a href="cruda.html">CRUDA</a>, the library of neural-network building blocks, begins with <code>nn_gemm</code>, a matrix multiply of any size. It was written together with the design of a new output stage for the NPU, which shrinks the sums back to 8 bits so that one layer’s result can go straight into the next.</p>
+    <p class="proof"><a href="https://github.com/vroopaaa/RISCV_CPU/commit/431770b">Commit 431770b</a></p></li>
+
+  <li data-commit="8460eec" class="cruda"><time datetime="2026-11-10">10 November 2026</time>
+    <h2>A neural network runs</h2>
+    <p>The NPU’s output stage was saved to the repository, and the GPU took over every other kind of step a network needs. That was enough to build a whole block of a vision transformer, the kind of network that finds objects in pictures. It was added one step at a time.</p>
+    <p class="proof">12 steps, with the same output as a plain C version. <a href="https://github.com/vroopaaa/RISCV_CPU/commit/8460eec">Commit 8460eec</a></p></li>
+
+  <li data-commit="8c548b6" class="gpu"><time datetime="2026-12-10">10 December 2026</time>
+    <h2>The hardware splits the work</h2>
+    <p>Until now a program had to choose how to spread its work over the GPU. With <a href="code/gpu.html#launch">Work launches</a> it only says how many items there are, and the Workforce does the rest. The same program file now runs on a GPU of any size.</p>
+    <p>It is faster too, because lanes no longer check whether they have an item to work on.</p>
+    <p class="proof">The network block takes <span data-fact="vit-cruda-scalar">1,735,945</span> cycles, <span data-fact="vit-work-change">7.2%</span> fewer than before and <span data-fact="vit-speedup-scalar">1869×</span> fewer than on the CPU alone. <a href="https://github.com/vroopaaa/RISCV_CPU/commit/8c548b6">Commit 8c548b6</a></p></li>
+</ol>
+
+<section>
+  <h2>What is still open</h2>
+  <ul>
+    <li>Vector arithmetic for the CPU’s vector copy.</li>
+    <li>A scheduler in each GPU core, so that its groups of lanes take turns instead of running one after another.</li>
+    <li>Realistic waiting times for memory, so that cycle counts are more than a best case.</li>
+    <li>Letting the GPU use the NPU directly.</li>
+  </ul>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="demo.html">Run today’s version <span>The emulator, in your browser</span></a>
+  <a href="about.html">Start from the beginning <span>What this project is</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

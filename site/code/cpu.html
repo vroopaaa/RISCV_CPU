@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The CPU in the RSVP emulator</title>
+<meta name="description" content="How the RSVP CPU works: 32 registers, five stages per instruction, the memory map, the new instructions, and the C++ functions behind each of them.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="true">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html">Overview</a><a href="cpu.html" aria-current="page">CPU</a><a href="superscalar.html">Superscalar</a><a href="npu.html">NPU</a><a href="gpu.html">GPU</a><a href="tests.html">Tests</a></nav>
+<h1>The CPU</h1>
+
+<section id="what">
+  <p class="lead">A 32-bit RISC-V processor written as one C++ class. It runs programs compiled by the ordinary RISC-V version of GCC, and it is the part that starts the NPU and the GPU.</p>
+  <p>It runs <b>RV32IM</b>: the 32-bit base instruction set, RV32I, plus the M extension for multiply and divide. On top of that it has a few instructions of its own, listed <a href="#opcodes">below</a>.</p>
+</section>
+
+<section id="state">
+  <h2>What it remembers</h2>
+  <p>Between two instructions, the whole CPU is a handful of variables:</p>
+  <ul>
+    <li><code>registers[32]</code>: 32 slots of 32 bits. Slot 0, called <code>x0</code>, always reads as zero.</li>
+    <li><code>pc</code>: the address of the next instruction.</li>
+    <li><code>cycle_count</code>: clock cycles so far, 64 bits wide.</li>
+    <li><code>halted</code>: set when the program has finished.</li>
+  </ul>
+  <p>RISC-V has no “stop” instruction in this set, so the emulator uses a habit instead. When a jump goes to its own address, the program would spin there forever, and the emulator takes that as the end. Every program is linked with a short start-up file that calls <code>main</code> and then does exactly that jump. The value <code>main</code> returns is left in register <code>a0</code>.</p>
+</section>
+
+<section id="stages">
+  <h2>Five stages, one after another</h2>
+  <figure class="diagram">
+    <div class="scroll"><svg viewBox="0 0 1000 150" role="img" aria-label="Fetch, decode, execute, read and writeback run in order, then the next instruction starts." font-family="Noto Sans, system-ui, sans-serif">
+      <defs><marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#13202d"/></marker></defs>
+      <g fill="#1c2c47"><rect x="0" y="0" width="176" height="96" rx="8"/><rect x="206" y="0" width="176" height="96" rx="8"/><rect x="412" y="0" width="176" height="96" rx="8"/><rect x="618" y="0" width="176" height="96" rx="8"/><rect x="824" y="0" width="176" height="96" rx="8"/></g>
+      <g fill="#fff" font-size="21" font-weight="700"><text x="18" y="38">fetch</text><text x="224" y="38">decode</text><text x="430" y="38">execute</text><text x="636" y="38">read</text><text x="842" y="38">writeback</text></g>
+      <g fill="#c4d0e0" font-size="16"><text x="18" y="68">read at pc</text><text x="224" y="68">split it into fields</text><text x="430" y="68">compute</text><text x="636" y="68">memory, NPU, GPU</text><text x="842" y="68">store the result</text></g>
+      <g stroke="#13202d" stroke-width="2.5" fill="none"><path d="M176 48H203" marker-end="url(#tip)"/><path d="M382 48H409" marker-end="url(#tip)"/><path d="M588 48H615" marker-end="url(#tip)"/><path d="M794 48H821" marker-end="url(#tip)"/><path d="M912 98V130H88V100" marker-end="url(#tip)"/></g>
+    </svg></div>
+    <figcaption>One trip around this loop is one instruction and counts as one cycle. The stages don’t overlap, as they would in a real pipelined chip.</figcaption>
+  </figure>
+  <p>The name of the fourth stage can mislead: <code>read()</code> handles every memory access, loads and stores alike. It is also where the NPU and GPU instructions do their work.</p>
+</section>
+
+<section id="memory">
+  <h2>Memory</h2>
+  <p>Memory is an array of 64 MB, and every part of the machine uses the same one. A few addresses outside it are wired to devices instead: writing to them does something.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Address</th><th>What is there</th></tr></thead>
+    <tbody>
+      <tr><td><code>0x0000_0000</code> up</td><td>The program, then its data</td></tr>
+      <tr><td><code>0x03F7_0000</code> to <code>0x03FE_FFFF</code></td><td>Stacks for the GPU, 1 KB for each of its 512 threads</td></tr>
+      <tr><td><code>0x03FF_0000</code> to <code>0x03FF_FFFF</code></td><td>The CPU’s own stack, 64 KB at the very top</td></tr>
+      <tr><td><code>0x8000_0000</code> up</td><td>The NPU’s registers and its matrices</td></tr>
+      <tr><td><code>0x9000_0000</code></td><td>The console: a byte written here is printed as a character</td></tr>
+    </tbody>
+  </table></div>
+  <p>A stack is the scratch space a running function uses for its variables. Reading or writing outside all of these prints an error and carries on.</p>
+</section>
+
+<section id="opcodes">
+  <h2>The instructions RSVP adds</h2>
+  <p>RISC-V leaves some codes free for custom use. RSVP uses four of them. C programs reach them through small wrapper functions, so the standard compiler needs no changes.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Code</th><th>What it drives</th><th>Runs on</th></tr></thead>
+    <tbody>
+      <tr><td><code>0x0B</code></td><td>The <a href="npu.html#instructions">NPU</a>: move blocks of numbers in and out</td><td>CPU</td></tr>
+      <tr><td><code>0x5B</code></td><td><a href="gpu.html#launch">LAUNCH</a>: start a piece of work on the GPU and wait for it</td><td>CPU</td></tr>
+      <tr><td><code>0x2B</code></td><td><a href="gpu.html#divergence">GPU control</a>: who am I, and which lanes are switched on</td><td>GPU only</td></tr>
+      <tr><td><code>0x7B</code></td><td>The token-select unit: helps pick the most interesting spots of an image, one at a time, skipping the neighbours of each pick</td><td>CPU</td></tr>
+    </tbody>
+  </table></div>
+  <p>A program can also read the cycle counter, with the standard <code>rdcycle</code> instruction. CRUDA times every step of a network that way.</p>
+</section>
+
+<section id="code">
+  <h2>In the code</h2>
+  <p>The class is declared in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/include/CPU.h"><code>32I/include/CPU.h</code></a> and written in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp"><code>32I/src/CPU.cpp</code></a>. Fetch reads one word, assumes the next instruction follows it, and starts with every control signal off.</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L62-L72">32I/src/CPU.cpp</a>, lines 62–72</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="62-72" tabindex="0">void CPU::fetch() {
+    // Logic to read from memory using PC and store in instruction
+    // update the PC to point to the next instruction
+    // if it sees isBranchTaken, then it should update the PC to branchPC instead of incrementing by 4
+    // also update the decode and execute methods
+    instruction = memory-&gt;read_word(pc);
+    next_pc = pc + 4; // Move to the next instruction (assuming 4-byte instructions)
+    mem_read_enable = false; // Reset memory read enable
+    mem_write_enable = false; // Reset memory write enable
+    reg_write_enable = false; // Reset register write enable
+}</pre></figure>
+  <p>Execute is a large <code>switch</code> that follows the way RISC-V numbers its instructions. This is the corner that handles adding a constant:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L228-L238">32I/src/CPU.cpp</a>, lines 228–238</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="228-238" tabindex="0">switch (decodedInstruction.opcode) {
+    //Integer Register-Immediate Instructions (I-type)
+    // 0010011 ADDI SLTI SLTIU XORI ORI ANDI SLLI SRLI SRAI
+    case 0x13: {
+        //ADDI adds the sign-extended 12-bit immediate to register rs1. Arithmetic overflow is ignored  
+        //the result is simply the low XLEN bits of the result. ADDI rd, rs1, 0 is used to implement the MV
+        //rd, rs1 assembler pseudo-instruction.
+        switch (decodedInstruction.funct3) {
+            case 0x0: // ADDI
+                aluResult = registers[decodedInstruction.rs1] + decodedInstruction.imm_I;
+                break;</pre></figure>
+  <p>The rule for the end of a program is the last line of execute:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L435-L437">32I/src/CPU.cpp</a>, lines 435–437</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="435-437" tabindex="0">// A jump/branch whose target is its own address (e.g. start.s's `_end: j _end`)
+// is this codebase's halt idiom -- the program has finished and is spinning forever.
+halted = (next_pc == pc);   </pre></figure>
+  <p>Writeback is where registers change and the cycle counter moves on:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp#L722-L739">32I/src/CPU.cpp</a>, lines 722–739</figcaption>
+<pre data-src="32I/src/CPU.cpp" data-lines="722-739" tabindex="0">void CPU::writeback() {
+    // Logic to write results back to registers
+    if (reg_write_enable) {
+        if (decodedInstruction.rd){
+            if (mem_read_enable) {
+                registers[decodedInstruction.rd] = memResult; // Write memory result to register
+            } else {
+                registers[decodedInstruction.rd] = aluResult; // Write ALU result to register
+            }
+        }
+    }
+    // Always enforce x0=0 at the end of execution
+    enforce_zero_register();
+    //update the pc
+    pc = next_pc;
+    cycle_count++;
+}
+</pre></figure>
+  <p>The console is one line in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/memory.cpp"><code>32I/src/memory.cpp</code></a>:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/memory.cpp#L79-L87">32I/src/memory.cpp</a>, lines 79–87</figcaption>
+<pre data-src="32I/src/memory.cpp" data-lines="79-87" tabindex="0">void Memory::write_byte(uint32_t address, uint8_t data) {
+    if (address == CONSOLE_ADDR) { console_put(data); return; }
+    if (is_npu_address(address)) {
+        std::cerr &lt;&lt; "[Memory Error] NPU registers require word-aligned access\n";
+        return;
+    }
+    if (!check_bounds(address, 1)) return;
+    mem_array[address] = data;
+}</pre></figure>
+</section>
+
+<section id="limits">
+  <h2>What it leaves out</h2>
+  <ul>
+    <li><b>Timing is simple.</b> Every instruction takes one cycle, including a divide or a load from memory. The exception is a GPU launch, which adds the cycles the GPU worked. There are no caches and no waiting.</li>
+    <li><b>No operating system support.</b> There are no interrupts, no protection and no system calls.</li>
+    <li><b>Unknown instructions are skipped silently</b> by the CPU. The GPU is stricter and <a href="gpu.html#faults">stops with an error</a>.</li>
+  </ul>
+</section>
+
+<section id="tested">
+  <h2>How it is tested</h2>
+  <ul>
+    <li>The official RISC-V test files for the base set and for multiply and divide, compared with QEMU, a widely used emulator.</li>
+    <li>C programs compiled twice, for this computer and for RSVP. Both must give the same answer.</li>
+    <li>Programs that check the cycle counter itself.</li>
+  </ul>
+  <p>The <a href="tests.html">tests page</a> has the commands and the results.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="superscalar.html">Make it faster <span>Several instructions per cycle</span></a>
+  <a href="npu.html">Give it a helper <span>The matrix unit</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

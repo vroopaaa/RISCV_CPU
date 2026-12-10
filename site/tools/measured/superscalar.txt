@@ -1,0 +1,43 @@
+256 x 256 int8 matrix multiply on the NPU, measured at commit 8c548b6 on 2026-12-10.
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O0 --mode scalar
+  ran in 271,111 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O0 --mode superscalar --issue-width 2
+  ran in 168,378 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O0 --mode superscalar --issue-width 4
+  ran in 146,322 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O0 --mode superscalar --issue-width 10
+  ran in 133,518 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O2 --mode scalar
+  ran in 26,523 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O2 --mode superscalar --issue-width 2
+  ran in 13,389 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O2 --mode superscalar --issue-width 4
+  ran in 8,775 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py --sizes 256 --seed 1 --opt O2 --mode superscalar --issue-width 10
+  ran in 4,933 cycles
+PASS: all 65536 results bit-exact
+ALL TESTS PASSED
+
+Speedup over scalar at -O2: width 2 = 2.0×, width 4 = 3.0×, width 10 = 5.4×

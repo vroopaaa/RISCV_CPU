@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RSVP architecture on one slide</title>
+<meta name="description" content="The whole RSVP system on one slide: the software, the CPU, the NPU, the GPU, the shared memory, and how all of it is tested.">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+<script src="assets/slide.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="index.html">Home</a></li>
+    <li><a href="about.html">About</a></li>
+    <li><a href="architecture.html" aria-current="page">Architecture</a></li>
+    <li><a href="code/index.html">Code</a></li>
+    <li><a href="cruda.html">CRUDA</a></li>
+    <li><a href="demo.html">Demo</a></li>
+    <li><a href="timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<div id="stage">
+<div id="slide">
+  <div class="slide-head">
+    <h1>RSVP: the whole system</h1>
+    <p>A C++ emulator of a RISC-V CPU, a matrix unit and a GPU, sharing one memory</p>
+  </div>
+
+  <p class="band" style="--x:36;--y:98;--w:492;--h:14">Software · C, stock riscv64-gcc</p>
+  <a class="block" href="cruda.html#model" style="--x:36;--y:114;--w:152;--h:79"><b>Models</b><span>ViT block (vit.c)<br>CPU-only baseline</span></a>
+  <a class="block" href="cruda.html#legos" style="--x:200;--y:114;--w:192;--h:79"><b>CRUDA legos</b><span>NPU: gemm · gemm_bt<br>GPU: layernorm · softmax · lut8 · add · mul</span></a>
+  <a class="block" href="code/gpu.html#launch" style="--x:404;--y:114;--w:124;--h:79"><b>C API</b><span>npu_isa.h<br>simt_isa.h · .insn</span></a>
+
+  <p class="band" style="--x:36;--y:203;--w:220;--h:14">Hardware · C++ emulator</p>
+  <i class="arrow down" style="--x:280;--y:193;--w:2;--h:27"></i>
+  <a class="block cpu" href="code/cpu.html" style="--x:36;--y:221;--w:220;--h:129"><b>Host CPU · RV32IM</b><span>Scalar or superscalar, up to 10-wide<br>128-entry branch predictor<br>Cycle counter and console output</span><em>Token-select unit · 0x7B</em></a>
+  <i class="arrow right" style="--x:256;--y:250;--w:52;--h:2"></i><code class="op npu-ink" style="--x:256;--y:232;--w:50;--h:15">0x0B</code>
+  <a class="block npu" href="code/npu.html" style="--x:308;--y:221;--w:220;--h:60"><b>NPU</b><span>16×16 int8 tile · int32 accumulate<br>+ requantize output stage</span></a>
+  <i class="arrow right" style="--x:256;--y:320;--w:52;--h:2"></i><code class="op gpu-ink" style="--x:256;--y:302;--w:50;--h:15">0x5B</code>
+  <a class="block gpu" href="code/gpu.html" style="--x:308;--y:290;--w:220;--h:60"><b>GPU</b><span>4 SMs × 4 warps × 32 lanes<br>Workforce + GridLauncher</span></a>
+  <a class="block mem" href="code/cpu.html#memory" style="--x:36;--y:361;--w:492;--h:58"><b>Memory · 64 MB flat, shared by the CPU, the NPU and every SM</b><span>NPU registers at 0x8000_0000 · console at 0x9000_0000 · 1 KB stack per GPU lane</span></a>
+
+  <a class="block dark" href="code/tests.html" style="--x:548;--y:114;--w:216;--h:305"><strong>Verified against</strong>
+    <b>riscv-arch-test</b><span>47 official files, compared with QEMU</span>
+    <b>Differential C tests</b><span>Native against RV32IM, -O0 to -O3</span>
+    <b>Python references</b><span>NPU, GPU and CRUDA outputs, bit for bit</span>
+    <b>Plain C baseline</b><span>The ViT block, with a scalar and a superscalar CPU</span></a>
+</div>
+</div>
+<p class="slide-tools" hidden><button type="button" id="fullscreen">Show full screen</button> <span class="quiet">or press <kbd>f</kbd>. Every block opens the page about it.</span></p>
+
+<section>
+  <h2>The words on the slide</h2>
+  <dl class="terms">
+    <div><dt>RV32IM</dt><dd>The set of RISC-V instructions the CPU runs: 32-bit integers, with multiply and divide.</dd></div>
+    <div><dt>Superscalar</dt><dd>Running several instructions in the same clock cycle when they don’t depend on each other.</dd></div>
+    <div><dt>int8, int32</dt><dd>Whole numbers of 8 and 32 bits. Inputs are int8 to save space; sums are int32 so they don’t overflow.</dd></div>
+    <div><dt>Tile</dt><dd>A 16×16 block of a matrix, the size the NPU multiplies at once.</dd></div>
+    <div><dt>Requantize</dt><dd>Scaling a 32-bit sum back down to 8 bits, ready to be the next step’s input.</dd></div>
+    <div><dt>SM, warp, lane</dt><dd>The GPU has 4 cores, called SMs. Each holds 4 warps, and a warp is 32 lanes that run the same instruction together, each on its own value.</dd></div>
+    <div><dt>Workforce, GridLauncher</dt><dd>The program asks for N pieces of work. The Workforce cuts them into blocks and the GridLauncher gives each block to an SM.</dd></div>
+    <div><dt>0x0B, 0x5B, 0x7B</dt><dd>The codes of the new instructions that drive the NPU, the GPU and the token-select unit.</dd></div>
+    <div><dt>Legos</dt><dd>CRUDA’s building blocks. Each does one neural-network operation, such as gemm (matrix multiply) or softmax.</dd></div>
+  </dl>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="code/index.html">How each part works <span>The codebase, part by part</span></a>
+  <a href="demo.html">See it run <span>The emulator, in your browser</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

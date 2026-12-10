@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The NPU: RSVP's matrix unit</title>
+<meta name="description" content="How RSVP's NPU multiplies 16×16 blocks of 8-bit numbers, the instructions that drive it, its output stage, and how larger matrices are cut into tiles.">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top"><div class="top-in">
+  <a class="brand" href="../index.html">RSVP</a>
+  <nav aria-label="Main"><ul>
+    <li><a href="../index.html">Home</a></li>
+    <li><a href="../about.html">About</a></li>
+    <li><a href="../architecture.html">Architecture</a></li>
+    <li><a href="index.html" aria-current="true">Code</a></li>
+    <li><a href="../cruda.html">CRUDA</a></li>
+    <li><a href="../demo.html">Demo</a></li>
+    <li><a href="../timeline.html">Timeline</a></li>
+  </ul></nav>
+</div></header>
+
+<main id="main">
+<nav class="subnav" aria-label="Code pages"><a href="index.html">Overview</a><a href="cpu.html">CPU</a><a href="superscalar.html">Superscalar</a><a href="npu.html" aria-current="page">NPU</a><a href="gpu.html">GPU</a><a href="tests.html">Tests</a></nav>
+<h1>The NPU</h1>
+
+<section id="what">
+  <p class="lead">NPU stands for neural processing unit. This one does a single job: it multiplies two 16×16 blocks of numbers, which is the operation neural networks spend most of their time on.</p>
+  <p>Done in plain C, one such multiply is 4096 multiplications and as many additions. The NPU does it in one step, after its two inputs are loaded. <a href="../demo.html">The demo</a> runs both versions side by side.</p>
+</section>
+
+<section id="tile">
+  <h2>One tile at a time</h2>
+  <figure class="diagram">
+    <div class="scroll"><svg viewBox="0 0 900 250" role="img" aria-label="A 16 by 16 tile A times a 16 by 16 tile B is added into the 16 by 16 tile C. One row of A and one column of B make one number of C." font-family="Noto Sans, system-ui, sans-serif">
+      <defs><pattern id="cells" width="11.25" height="11.25" patternUnits="userSpaceOnUse"><path d="M11.25 0H0V11.25" fill="none" stroke="#fff" stroke-width="1.4"/></pattern></defs>
+      <g font-size="20" font-weight="700" fill="#13202d"><text x="0" y="20">A</text><text x="300" y="20">B</text><text x="640" y="20">C</text></g>
+      <g font-size="15" fill="#526273"><text x="24" y="20">8-bit inputs</text><text x="324" y="20">8-bit weights</text><text x="664" y="20">32-bit sums</text></g>
+      <rect x="0" y="36" width="180" height="180" fill="#9dbbe4"/><rect x="0" y="92.25" width="180" height="11.25" fill="#f5a623"/><rect x="0" y="36" width="180" height="180" fill="url(#cells)"/>
+      <rect x="300" y="36" width="180" height="180" fill="#9dbbe4"/><rect x="378.75" y="36" width="11.25" height="180" fill="#f5a623"/><rect x="300" y="36" width="180" height="180" fill="url(#cells)"/>
+      <rect x="640" y="36" width="180" height="180" fill="#3567b0"/><rect x="718.75" y="92.25" width="11.25" height="11.25" fill="#f5a623"/><rect x="640" y="36" width="180" height="180" fill="url(#cells)" opacity=".55"/>
+      <g font-size="34" fill="#13202d" text-anchor="middle"><text x="240" y="138">×</text><text x="560" y="138">=</text></g>
+      <text x="0" y="243" font-size="15" fill="#526273">one row</text><text x="300" y="243" font-size="15" fill="#526273">one column</text><text x="640" y="243" font-size="15" fill="#526273">one number: 16 products, added up</text>
+    </svg></div>
+    <figcaption>Every number in C is one row of A times one column of B. The NPU works out all 256 of them together.</figcaption>
+  </figure>
+  <p>A and B hold 8-bit whole numbers, from -128 to 127. Small numbers take less space and less hardware, and neural networks tolerate them well. The sums are kept in 32 bits, because adding up hundreds of products would not fit in 8.</p>
+  <p>A block of 16×16 numbers is called a <b>tile</b>. Its 256 bytes sit next to each other in memory, so loading one is a single move.</p>
+</section>
+
+<section id="instructions">
+  <h2>How a program drives it</h2>
+  <p>The sizes and the start signal are ordinary memory writes to addresses from <code>0x8000_0000</code>. Moving tiles uses RSVP’s own instructions, all with the code <code>0x0B</code> and a small number, <code>funct3</code>, that says which one. C programs call these wrappers from <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/tests/npu/npu_isa.h"><code>32I/tests/npu/npu_isa.h</code></a>:</p>
+  <div class="scroll"><table>
+    <thead><tr><th>funct3</th><th>In C</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td><code>npu_load_a(src)</code></td><td>Copy a tile into A</td></tr>
+      <tr><td>1</td><td><code>npu_load_b(src)</code></td><td>Copy a tile into B</td></tr>
+      <tr><td>2</td><td><code>npu_store_c(dst, stride)</code></td><td>Write the 32-bit sums to memory, row by row</td></tr>
+      <tr><td>3</td><td><code>npu_print(src, n)</code></td><td>Print a piece of memory, for debugging</td></tr>
+      <tr><td>4</td><td><code>npu_load_bias(src)</code></td><td>Start the sums from given values instead of zero</td></tr>
+      <tr><td>5</td><td><code>npu_store_c8(dst, shift)</code></td><td>Shrink the sums to 8 bits and write them as a tile</td></tr>
+      <tr><td>6</td><td><code>npu_load_b_t(src)</code></td><td>Copy a tile into B with rows and columns swapped</td></tr>
+    </tbody>
+  </table></div>
+  <p>Two memory writes start the arithmetic. <code>NPU_TRIGGER</code> replaces C with A × B. <code>NPU_MAC</code> adds A × B to what is already in C.</p>
+</section>
+
+<section id="output">
+  <h2>The output stage</h2>
+  <p>The sums are 32-bit, but the next layer of the network wants 8-bit inputs. So the NPU shrinks them on the way out, in three moves: divide by a power of two, round, and clamp to the 8-bit range. This is called <b>requantizing</b>.</p>
+  <p>For example, with a shift of 4, which divides by 16:</p>
+  <ul>
+    <li>a sum of 1000 becomes 62.5, rounded up to <b>63</b>;</li>
+    <li>a sum of 3000 becomes 187.5, rounded to 188. That doesn’t fit in 8 bits, so it is clamped to <b>127</b>.</li>
+  </ul>
+</section>
+
+<section id="tiling">
+  <h2>Bigger matrices</h2>
+  <p>Real matrices are larger than 16×16, so they are cut into tiles, and the same rule applies one level up: a tile of the answer is a row of tiles times a column of tiles. The program walks along them and lets the NPU add each product to C.</p>
+  <p>This is the loop from CRUDA’s matrix multiply. One answer tile takes a start value, three NPU steps per pair of tiles, and one store:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/CRUDA/kernels/gemm.c#L43-L57">CRUDA/kernels/gemm.c</a>, lines 43–57</figcaption>
+<pre data-src="CRUDA/kernels/gemm.c" data-lines="43-57" tabindex="0">if (bias)
+    npu_load_bias(bias + J * NN_TILE);   // C = bias
+else
+    npu_write32(NPU_RESET, 1);           // C = 0
+
+const int8_t* x_tile = X + I * ldt_x * NN_TILE_BYTES;   // tile (I, 0)
+if (!transposed) {
+    const int8_t* w_tile = W + J * NN_TILE_BYTES;       // tile (0, J) of W
+    for (uint32_t k = 0; k &lt; Kt; k++) {
+        npu_load_a(x_tile);
+        npu_load_b(w_tile);
+        npu_write32(NPU_MAC, 1);                         // C += A . B
+        x_tile += NN_TILE_BYTES;
+        w_tile += ldt_w * NN_TILE_BYTES;                 // one tile down W
+    }</pre></figure>
+  <p>The three NPU steps in the loop use different paths into the NPU, so in <a href="superscalar.html">superscalar mode</a> they can run in the same cycle.</p>
+</section>
+
+<section id="code">
+  <h2>In the code</h2>
+  <p>The whole unit is about 120 lines, in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/NPU.cpp"><code>32I/src/NPU.cpp</code></a>. The multiply is the textbook triple loop. In hardware all of it would happen at once. Here it counts as one cycle, however long the loops take to run on your computer.</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/NPU.cpp#L35-L44">32I/src/NPU.cpp</a>, lines 35–44</figcaption>
+<pre data-src="32I/src/NPU.cpp" data-lines="35-44" tabindex="0">void NPU::mac() {
+    for (uint32_t i = 0; i &lt; M; i++)
+        for (uint32_t j = 0; j &lt; N; j++) {
+            int32_t sum = 0;
+            for (uint32_t k = 0; k &lt; K; k++)
+                sum += (int32_t)ab[A_OFFSET + i * MAX_DIM + k] * (int32_t)ab[B_OFFSET + k * MAX_DIM + j];
+            c[i * MAX_DIM + j] += sum;
+        }
+    done = true;
+}</pre></figure>
+  <p>The output stage, with the rounding and the clamp:</p>
+  <figure class="code"><figcaption><a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/NPU.cpp#L13-L22">32I/src/NPU.cpp</a>, lines 13–22</figcaption>
+<pre data-src="32I/src/NPU.cpp" data-lines="13-22" tabindex="0">int8_t NPU::out8(uint32_t elem) const {
+    uint32_t i = elem / MAX_DIM;
+    uint32_t j = elem % MAX_DIM;
+    if (i &gt;= M || j &gt;= N) return 0;
+    int64_t v = (int64_t)c[elem];
+    if (out_shift &gt; 0) v = (v + ((int64_t)1 &lt;&lt; (out_shift - 1))) &gt;&gt; out_shift;
+    if (v &gt; 127)  v = 127;
+    if (v &lt; -128) v = -128;
+    return (int8_t)v;
+}</pre></figure>
+  <p>The CPU side, which moves tiles in and out, is <code>CPU::run_npu_op</code> in <a href="https://github.com/vroopaaa/RISCV_CPU/blob/8c548b6/32I/src/CPU.cpp"><code>32I/src/CPU.cpp</code></a>.</p>
+</section>
+
+<section id="limits">
+  <h2>What it leaves out</h2>
+  <p class="note"><strong>NPU cycle counts are lower bounds.</strong> Every NPU instruction takes one cycle, including the one that moves a whole tile of 256 bytes. Waiting for memory is not counted. A real chip would be slower, by an amount this model can’t tell you.</p>
+  <ul>
+    <li>It multiplies whole numbers only, with no floating point.</li>
+    <li>Only the CPU can run the NPU’s instructions. A GPU kernel that tries is stopped with an error.</li>
+  </ul>
+</section>
+
+<section id="tested">
+  <h2>How it is tested</h2>
+  <p>A script makes random matrices, multiplies them in Python, runs the same multiply on the emulator and compares every number. Sizes go up to 256×256. The output stage, the start values and the swapped load have their own cases. See the <a href="tests.html">tests page</a>.</p>
+</section>
+
+<nav class="next" aria-label="Next">
+  <a href="gpu.html">The other helper <span>The GPU</span></a>
+  <a href="../cruda.html">Use it without touching tiles <span>The CRUDA guide</span></a>
+</nav>
+</main>
+
+<footer><p>The source code is on <a href="https://github.com/vroopaaa/RISCV_CPU/tree/cuda_prototype">GitHub</a>. Cycle counts on this site are emulated clock cycles, measured by running the programs on the emulator.</p></footer>
+</body>
+</html>

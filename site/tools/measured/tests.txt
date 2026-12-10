@@ -1,0 +1,71 @@
+Every test suite, run on 2026-12-10 in a clean copy of commit 8c548b6. Each block is the command and the last lines it printed.
+
+$ python3 32I/tests/python/run_tests.py
+fact_test.c     120         120         PASS
+bubble_sort.c   1           1           PASS
+----------------------------------------------------
+ALL TESTS PASSED
+exit code 0, 0 s
+
+$ python3 32I/tests/python/run_opt_tests.py
+mul_high_test_asm.c  -O2   -1704732734 -1704732734 30        PASS
+mul_high_test_asm.c  -O3   -1704732734 -1704732734 26        PASS
+-------------------------------------------------------------------------
+ALL TESTS PASSED
+exit code 0, 2 s
+
+$ python3 32I/tests/riscv-arch-test/run_arch_test.py
+At this commit the script does not build: HARNESS_SRCS in run_arch_test.py has no line for src/Workforce.cpp, which
+GridLauncher.cpp needs. With this one line added after the GridLauncher.cpp line,
+    os.path.join(PROJECT_ROOT, "src", "Workforce.cpp"),
+it ends with:
+47 files passed: 47, failed: 0
+
+ALL TESTS PASSED
+
+$ python3 32I/tests/npu/run_npu_tests.py
+  ran in 271,111 cycles
+PASS: all 65536 results bit-exact
+
+ALL TESTS PASSED
+exit code 0, 3 s
+
+$ python3 32I/tests/npu/run_npu_tests.py --output-stage
+PASS: output stage, -O0, superscalar width 4 (23 cases bit-exact)
+PASS: output stage, -O0, superscalar width 10 (23 cases bit-exact)
+
+ALL TESTS PASSED
+exit code 0, 0 s
+
+$ make -C 32I run-simt-tests
+
+161/161 passed
+ALL GRID TESTS PASSED
+exit code 0, 50 s
+
+$ make -C 32I run-cycle-tests
+PASS  other SYSTEM instructions: error, ignored [w10]
+35/35 passed
+ALL CYCLE TESTS PASSED
+exit code 0, 1 s
+
+$ make -C 32I run-config-tests
+
+6/6 passed
+ALL CONFIG TESTS PASSED
+exit code 0, 29 s
+
+$ python3 CRUDA/run_nn_tests.py
+PASS  softmax: invalid: X == Y, different ldt  (cycles: scalar 61, w1 61, w2 43, w4 35, w10 34)
+
+187 passed, 0 failed
+ALL TESTS PASSED
+exit code 0, 39 s
+
+$ python3 CRUDA/models/sparse_vit_det/run_vit.py
+        model          938,009,286   1,010,180   928.6x
+        program        938,016,767   1,017,592   921.8x
+
+OUTPUTS MATCH
+exit code 0, 549 s
+

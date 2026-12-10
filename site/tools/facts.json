@@ -1,0 +1,287 @@
+{
+ "vit-base-scalar": {
+  "value": "3,244,418,578",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| scalar | 3,244,418,578 | 1,735,945 | 1869.0× |"
+ },
+ "vit-cruda-scalar": {
+  "value": "1,735,945",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| scalar | 3,244,418,578 | 1,735,945 | 1869.0× |"
+ },
+ "vit-speedup-scalar": {
+  "value": "1869×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| scalar | 3,244,418,578 | 1,735,945 | 1869.0× |"
+ },
+ "mm-scalar": {
+  "value": "26,523",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "ran in 26,523 cycles"
+ },
+ "mm-w2": {
+  "value": "13,389",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "ran in 13,389 cycles"
+ },
+ "mm-w4": {
+  "value": "8,775",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "ran in 8,775 cycles"
+ },
+ "mm-w10": {
+  "value": "4,933",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "ran in 4,933 cycles"
+ },
+ "mm-x2": {
+  "value": "2.0×",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "width 2 = 2.0×"
+ },
+ "mm-x4": {
+  "value": "3.0×",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "width 4 = 3.0×"
+ },
+ "mm-x10": {
+  "value": "5.4×",
+  "source": "site/tools/measured/superscalar.txt",
+  "contains": "width 10 = 5.4×"
+ },
+ "vit-base-w2": {
+  "value": "1,855,992,924",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| superscalar, width 2 | 1,855,992,924 |"
+ },
+ "vit-base-w4": {
+  "value": "938,159,264",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| superscalar, width 4 | 938,159,264 |"
+ },
+ "vit-base-w10": {
+  "value": "938,009,286",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| superscalar, width 10 | 938,009,286 |"
+ },
+ "t-arch": {
+  "value": "47 of 47",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "47 files passed: 47, failed: 0"
+ },
+ "t-grid": {
+  "value": "161 of 161",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "161/161 passed"
+ },
+ "t-cycle": {
+  "value": "35 of 35",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "35/35 passed"
+ },
+ "t-config": {
+  "value": "6 of 6",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "6/6 passed"
+ },
+ "t-nn": {
+  "value": "187 of 187",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "187 passed, 0 failed"
+ },
+ "t-npu": {
+  "value": "65,536",
+  "source": "site/tools/measured/tests.txt",
+  "contains": "PASS: all 65536 results bit-exact"
+ },
+ "vit-work-change": {
+  "value": "7.2%",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| | **CRUDA model** | | **1,870,273** | **1,735,945** | **-7.2%** |"
+ },
+ "vit-gelu-change": {
+  "value": "26%",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 10 | GELU | GPU | 344,214 | 255,084 | -25.9% |"
+ },
+ "s1-base": {
+  "value": "2,680,093",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 1 | LayerNorm 1 | GPU | 2,680,093 | 148,372 | 18.1× |"
+ },
+ "s1-cruda": {
+  "value": "148,372",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 1 | LayerNorm 1 | GPU | 2,680,093 | 148,372 | 18.1× |"
+ },
+ "s1-x": {
+  "value": "18.1×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 1 | LayerNorm 1 | GPU | 2,680,093 | 148,372 | 18.1× |"
+ },
+ "s2-base": {
+  "value": "796,853,382",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 2 | QKV projection | NPU | 796,853,382 | 213,167 | 3738.2× |"
+ },
+ "s2-cruda": {
+  "value": "213,167",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 2 | QKV projection | NPU | 796,853,382 | 213,167 | 3738.2× |"
+ },
+ "s2-x": {
+  "value": "3738.2×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 2 | QKV projection | NPU | 796,853,382 | 213,167 | 3738.2× |"
+ },
+ "s3-base": {
+  "value": "25,816,062",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 3 | Scores | NPU | 25,816,062 | 14,742 | 1751.2× |"
+ },
+ "s3-cruda": {
+  "value": "14,742",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 3 | Scores | NPU | 25,816,062 | 14,742 | 1751.2× |"
+ },
+ "s3-x": {
+  "value": "1751.2×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 3 | Scores | NPU | 25,816,062 | 14,742 | 1751.2× |"
+ },
+ "s4-base": {
+  "value": "1,244,194",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 4 | Softmax | GPU | 1,244,194 | 69,279 | 18.0× |"
+ },
+ "s4-cruda": {
+  "value": "69,279",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 4 | Softmax | GPU | 1,244,194 | 69,279 | 18.0× |"
+ },
+ "s4-x": {
+  "value": "18.0×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 4 | Softmax | GPU | 1,244,194 | 69,279 | 18.0× |"
+ },
+ "s5-base": {
+  "value": "23,404,430",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 5 | Weighted sum (P·V) | NPU | 23,404,430 | 19,228 | 1217.2× |"
+ },
+ "s5-cruda": {
+  "value": "19,228",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 5 | Weighted sum (P·V) | NPU | 23,404,430 | 19,228 | 1217.2× |"
+ },
+ "s5-x": {
+  "value": "1217.2×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 5 | Weighted sum (P·V) | NPU | 23,404,430 | 19,228 | 1217.2× |"
+ },
+ "s6-base": {
+  "value": "265,618,989",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 6 | Output projection | NPU | 265,618,989 | 71,135 | 3734.0× |"
+ },
+ "s6-cruda": {
+  "value": "71,135",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 6 | Output projection | NPU | 265,618,989 | 71,135 | 3734.0× |"
+ },
+ "s6-x": {
+  "value": "3734.0×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 6 | Output projection | NPU | 265,618,989 | 71,135 | 3734.0× |"
+ },
+ "s7-base": {
+  "value": "983,063",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 7 | Residual 1 | GPU | 983,063 | 123,858 | 7.9× |"
+ },
+ "s7-cruda": {
+  "value": "123,858",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 7 | Residual 1 | GPU | 983,063 | 123,858 | 7.9× |"
+ },
+ "s7-x": {
+  "value": "7.9×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 7 | Residual 1 | GPU | 983,063 | 123,858 | 7.9× |"
+ },
+ "s8-base": {
+  "value": "2,680,040",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 8 | LayerNorm 2 | GPU | 2,680,040 | 148,373 | 18.1× |"
+ },
+ "s8-cruda": {
+  "value": "148,373",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 8 | LayerNorm 2 | GPU | 2,680,040 | 148,373 | 18.1× |"
+ },
+ "s8-x": {
+  "value": "18.1×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 8 | LayerNorm 2 | GPU | 2,680,040 | 148,373 | 18.1× |"
+ },
+ "s9-base": {
+  "value": "1,062,470,478",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 9 | MLP layer 1 (FC1) | NPU | 1,062,470,478 | 284,182 | 3738.7× |"
+ },
+ "s9-cruda": {
+  "value": "284,182",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 9 | MLP layer 1 (FC1) | NPU | 1,062,470,478 | 284,182 | 3738.7× |"
+ },
+ "s9-x": {
+  "value": "3738.7×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 9 | MLP layer 1 (FC1) | NPU | 1,062,470,478 | 284,182 | 3738.7× |"
+ },
+ "s10-base": {
+  "value": "2,752,533",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 10 | GELU | GPU | 2,752,533 | 255,084 | 10.8× |"
+ },
+ "s10-cruda": {
+  "value": "255,084",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 10 | GELU | GPU | 2,752,533 | 255,084 | 10.8× |"
+ },
+ "s10-x": {
+  "value": "10.8×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 10 | GELU | GPU | 2,752,533 | 255,084 | 10.8× |"
+ },
+ "s11-base": {
+  "value": "1,058,342,427",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 11 | MLP layer 2 (FC2) | NPU | 1,058,342,427 | 264,670 | 3998.7× |"
+ },
+ "s11-cruda": {
+  "value": "264,670",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 11 | MLP layer 2 (FC2) | NPU | 1,058,342,427 | 264,670 | 3998.7× |"
+ },
+ "s11-x": {
+  "value": "3998.7×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 11 | MLP layer 2 (FC2) | NPU | 1,058,342,427 | 264,670 | 3998.7× |"
+ },
+ "s12-base": {
+  "value": "1,572,887",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 12 | Residual 2 | GPU | 1,572,887 | 123,855 | 12.7× |"
+ },
+ "s12-cruda": {
+  "value": "123,855",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 12 | Residual 2 | GPU | 1,572,887 | 123,855 | 12.7× |"
+ },
+ "s12-x": {
+  "value": "12.7×",
+  "source": "CRUDA/models/sparse_vit_det/report/vit_results.md",
+  "contains": "| 12 | Residual 2 | GPU | 1,572,887 | 123,855 | 12.7× |"
+ }
+}
